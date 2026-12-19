@@ -10,6 +10,7 @@ import {
   DashboardMetric,
 } from "@/lib/api";
 import DashboardUsersTable from "@/components/dashboard/DashboardUsersTable";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 
 /* -------------------------------------------------------------------------- */
 /* Helper: Generate Continuous SVG Path matching dashboard.html (NO CIRCLES)  */
@@ -575,8 +576,9 @@ interface MembershipConversionProps {
     count: number;
     percentage: number;
   }[];
-  period: string;
-  onPeriodChange: (period: string) => void;
+  startDate: string;
+  endDate: string;
+  onDateRangeChange: (startDate: string, endDate: string) => void;
   loading?: boolean;
 }
 
@@ -604,8 +606,9 @@ function getDonutColor(
 function MembershipConversionCard({
   totalUsers = 0,
   breakdown = [],
-  period,
-  onPeriodChange,
+  startDate,
+  endDate,
+  onDateRangeChange,
   loading = false,
 }: MembershipConversionProps) {
   const safeBreakdown = breakdown || [];
@@ -668,26 +671,17 @@ function MembershipConversionCard({
           Membership Conversion
         </h3>
 
-        <select
-          value={period}
-          onChange={(e) => onPeriodChange(e.target.value)}
+        <DateRangePicker
+          startDate={startDate}
+          endDate={endDate}
+          onChange={onDateRangeChange}
           disabled={loading}
-          aria-label="Filter period"
-          style={{
-            fontSize: "11.5px",
-            color: "#666",
-            border: "1px solid #ececec",
-            borderRadius: "6px",
-            padding: "5px 26px 5px 10px",
-            backgroundColor: "#fff",
-            cursor: "pointer",
-            outline: "none",
-          }}
-        >
-          <option value="7d">Last 7 Days</option>
-          <option value="30d">Last 30 Days</option>
-          <option value="90d">Last 90 Days</option>
-        </select>
+          placeholder="All Time"
+          title="Filter membership conversion by date range"
+          align="right"
+          className="w-[215px]"
+          triggerClassName="h-[32px] text-[11.5px] rounded-[6px] border-[#ececec] shadow-none"
+        />
       </div>
 
       {/* Donut and Legend Wrap */}
@@ -858,14 +852,20 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [period, setPeriod] = useState<string>("30d");
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
   const [stateLimit, setStateLimit] = useState<string>("top10");
 
   const loadData = async (isManualRefresh = false) => {
     if (isManualRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      const res = await getDashboardOverview(period, stateLimit);
+      const res = await getDashboardOverview(
+        "",
+        stateLimit,
+        startDate || undefined,
+        endDate || undefined,
+      );
 
       //console.log(res);
       if (res && res.data) {
@@ -887,7 +887,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadData();
-  }, [period, stateLimit]);
+  }, [startDate, endDate, stateLimit]);
 
   return (
     <div style={{ paddingBottom: "40px" }}>
@@ -1195,8 +1195,12 @@ export default function DashboardPage() {
               <MembershipConversionCard
                 totalUsers={data?.membership_conversion?.total_users}
                 breakdown={data?.membership_conversion?.breakdown}
-                period={period}
-                onPeriodChange={(p) => setPeriod(p)}
+                startDate={startDate}
+                endDate={endDate}
+                onDateRangeChange={(nextStart, nextEnd) => {
+                  setStartDate(nextStart);
+                  setEndDate(nextEnd);
+                }}
                 loading={loading}
               />
             </div>

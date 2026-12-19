@@ -335,6 +335,27 @@ const MIN_FETCH_ZOOM = 2;
 const LIVE_POLL_INTERVAL_MS = 10000;
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 
+// Live navigation rerouting thresholds (prevents Routes API spam)
+const NAV_REROUTE_ORIGIN_METERS = 50;
+const NAV_REROUTE_DEST_METERS = 50;
+const NAV_REROUTE_MIN_INTERVAL_MS = 15000;
+
+function haversineMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinDLat = Math.sin(dLat / 2);
+  const sinDLng = Math.sin(dLng / 2);
+  const h =
+    sinDLat * sinDLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinDLng * sinDLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 type PresenceKey = "active" | "idle" | "offline";
 
 const PRESENCE_META: Record<
@@ -470,6 +491,7 @@ export default function UsersMap({
   const [liveClusters, setLiveClusters] = useState<LiveMapCluster[]>([]);
   const [mapSummary, setMapSummary] = useState<LiveMapSummary | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [navDetailsExpanded, setNavDetailsExpanded] = useState(false);
   const [copiedCoords, setCopiedCoords] = useState(false);
   const [activeSelectedUser, setActiveSelectedUser] = useState<any | null>(
     null,
@@ -506,7 +528,14 @@ export default function UsersMap({
   // In-App Route Polylines & Endpoint Markers Ref
   const routePolylinesRef = useRef<any[]>([]);
   const navMarkersRef = useRef<any[]>([]);
+  const originMarkerRef = useRef<any>(null);
+  const destMarkerRef = useRef<any>(null);
   const navInfoWindowRef = useRef<any>(null);
+  const geoWatchIdRef = useRef<number | null>(null);
+  const lastRoutedOriginRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastRoutedDestRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastRerouteAtRef = useRef<number>(0);
+  const isReroutingRef = useRef<boolean>(false);
 
   const [navState, setNavState] = useState<{
     active: boolean;
@@ -521,6 +550,9 @@ export default function UsersMap({
     steps: Array<{ instruction: string; distance: string; duration: string }>;
     showSteps: boolean;
     calculating: boolean;
+    rerouting: boolean;
+    gpsAccuracy: number | null;
+    lastGpsAt: number | null;
     error: string | null;
     permissionDenied: boolean;
   }>({
@@ -536,9 +568,16 @@ export default function UsersMap({
     steps: [],
     showSteps: false,
     calculating: false,
+    rerouting: false,
+    gpsAccuracy: null,
+    lastGpsAt: null,
     error: null,
     permissionDenied: false,
   });
+
+  const navStateRef = useRef(navState);
+  navStateRef.current = navState;
+  const calculateRouteRef = useRef<any>(null);
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
@@ -1109,6 +1148,52 @@ export default function UsersMap({
       };
     });
 
+    // Keep active navigation destination synchronized when the target user moves
+    const activeNav = navStateRef.current;
+    if (
+      activeNav.active &&
+      !activeNav.permissionDenied &&
+      activeNav.targetUser?.id
+    ) {
+      const freshTarget = nextUsersById.get(String(activeNav.targetUser.id));
+      if (freshTarget) {
+        const freshLat = Number(freshTarget.latitude);
+        const freshLng = Number(freshTarget.longitude);
+        if (Number.isFinite(freshLat) && Number.isFinite(freshLng)) {
+          const freshDest = { lat: freshLat, lng: freshLng };
+          destMarkerRef.current?.setPosition?.(freshDest);
+          setNavState((prev) =>
+            prev.active && prev.targetUser?.id === freshTarget.id
+              ? {
+                  ...prev,
+                  destination: freshDest,
+                  targetUser: { ...prev.targetUser, ...freshTarget },
+                }
+              : prev,
+          );
+
+          const lastDest = lastRoutedDestRef.current;
+          const now = Date.now();
+          if (
+            activeNav.origin &&
+            lastDest &&
+            !isReroutingRef.current &&
+            now - lastRerouteAtRef.current >= NAV_REROUTE_MIN_INTERVAL_MS &&
+            haversineMeters(lastDest, freshDest) >= NAV_REROUTE_DEST_METERS &&
+            calculateRouteRef.current
+          ) {
+            calculateRouteRef.current(
+              activeNav.origin,
+              freshDest,
+              activeNav.travelMode,
+              freshTarget,
+              { silent: true, fitBounds: false },
+            );
+          }
+        }
+      }
+    }
+
     // 1. Render / Update Clusters (backend-clustering-specification)
     liveClusters.forEach((c) => {
       const lat = Number(c.latitude);
@@ -1341,6 +1426,18 @@ export default function UsersMap({
     return name || u.display_name || u.email?.split("@")[0] || "User";
   }, []);
 
+  // Stop active geolocation watcher if running
+  const stopLocationWatch = useCallback(() => {
+    if (
+      geoWatchIdRef.current !== null &&
+      typeof window !== "undefined" &&
+      navigator.geolocation
+    ) {
+      navigator.geolocation.clearWatch(geoWatchIdRef.current);
+      geoWatchIdRef.current = null;
+    }
+  }, []);
+
   // Clear any existing route polylines and navigation endpoint markers drawn on the map
   const clearRoutePolylines = useCallback(() => {
     if (routePolylinesRef.current && routePolylinesRef.current.length > 0) {
@@ -1359,6 +1456,8 @@ export default function UsersMap({
       });
       navMarkersRef.current = [];
     }
+    originMarkerRef.current = null;
+    destMarkerRef.current = null;
     if (navInfoWindowRef.current) {
       try {
         navInfoWindowRef.current.close();
@@ -1366,6 +1465,14 @@ export default function UsersMap({
       navInfoWindowRef.current = null;
     }
   }, []);
+
+  // Clean up geolocation watcher and route overlays on unmount
+  useEffect(() => {
+    return () => {
+      stopLocationWatch();
+      clearRoutePolylines();
+    };
+  }, [stopLocationWatch, clearRoutePolylines]);
 
   // Decode standard polyline geometry string (e.g. from Google Routes API or OSRM)
   const decodePolyline = useCallback(
@@ -1505,6 +1612,8 @@ export default function UsersMap({
         infoWindow.open(map, endMarker);
       });
 
+      originMarkerRef.current = startMarker;
+      destMarkerRef.current = endMarker;
       navMarkersRef.current = [startMarker, endMarker];
     },
     [getDisplayName],
@@ -1517,18 +1626,41 @@ export default function UsersMap({
       destination: { lat: number; lng: number },
       travelMode: string = "DRIVING",
       targetUser?: any,
+      options: { silent?: boolean; fitBounds?: boolean } = {},
     ) => {
       if (!mapInstanceRef.current || !window.google?.maps) return;
 
-      // 1. Clear any previously drawn polylines and endpoint markers
-      clearRoutePolylines();
+      const isSilent = Boolean(options.silent);
+      const shouldFitBounds = options.fitBounds !== false;
+
+      if (isSilent && isReroutingRef.current) return;
+      isReroutingRef.current = true;
+      lastRerouteAtRef.current = Date.now();
+
+      // Only clear existing polylines/markers up front for non-silent (initial/mode-change) calculations
+      if (!isSilent) {
+        clearRoutePolylines();
+      }
 
       setNavState((prev) => ({
         ...prev,
-        calculating: true,
-        error: null,
+        calculating: isSilent ? prev.calculating : true,
+        rerouting: isSilent,
+        error: isSilent ? prev.error : null,
         travelMode,
       }));
+
+      // Helper to swap polylines cleanly without flicker
+      const replacePolylines = (newPolylines: any[]) => {
+        if (routePolylinesRef.current && routePolylinesRef.current.length > 0) {
+          routePolylinesRef.current.forEach((poly: any) => {
+            try {
+              poly?.setMap?.(null);
+            } catch {}
+          });
+        }
+        routePolylinesRef.current = newPolylines;
+      };
 
       // Mode mapping for Google Routes API
       const modeMap: Record<string, string> = {
@@ -1541,211 +1673,272 @@ export default function UsersMap({
 
       let routeCalculated = false;
 
-      // 2. Try Route.computeRoutes() from google.maps.importLibrary("routes")
       try {
-        if (typeof window.google?.maps?.importLibrary === "function") {
-          const { Route } =
-            (await window.google.maps.importLibrary("routes")) || {};
-          if (Route && typeof Route.computeRoutes === "function") {
-            const request: any = {
-              origin: { lat: origin.lat, lng: origin.lng },
-              destination: { lat: destination.lat, lng: destination.lng },
-              travelMode: routesTravelMode,
-              fields: [
-                "path",
-                "viewport",
-                "distanceMeters",
-                "durationMillis",
-                "legs",
-              ],
-            };
+        // 2. Try Route.computeRoutes() from google.maps.importLibrary("routes")
+        try {
+          if (typeof window.google?.maps?.importLibrary === "function") {
+            const { Route } =
+              (await window.google.maps.importLibrary("routes")) || {};
+            if (Route && typeof Route.computeRoutes === "function") {
+              const request: any = {
+                origin: { lat: origin.lat, lng: origin.lng },
+                destination: { lat: destination.lat, lng: destination.lng },
+                travelMode: routesTravelMode,
+                fields: [
+                  "path",
+                  "viewport",
+                  "distanceMeters",
+                  "durationMillis",
+                  "legs",
+                ],
+              };
 
-            const response = await Route.computeRoutes(request);
-            if (response && response.routes && response.routes.length > 0) {
-              const route = response.routes[0];
+              const response = await Route.computeRoutes(request);
+              if (response && response.routes && response.routes.length > 0) {
+                const route = response.routes[0];
 
-              // Draw returned route using route.createPolylines()
-              if (typeof route.createPolylines === "function") {
-                const polylines = route.createPolylines({
-                  polylineOptions: {
+                // Draw returned route using route.createPolylines()
+                if (typeof route.createPolylines === "function") {
+                  const polylines = route.createPolylines({
+                    polylineOptions: {
+                      strokeColor: "#1f3d2a",
+                      strokeWeight: 6,
+                      strokeOpacity: 0.85,
+                    },
+                  });
+                  polylines.forEach((poly: any) =>
+                    poly.setMap(mapInstanceRef.current),
+                  );
+                  replacePolylines(polylines);
+                } else if (route.path && Array.isArray(route.path)) {
+                  const poly = new window.google.maps.Polyline({
+                    path: route.path,
                     strokeColor: "#1f3d2a",
                     strokeWeight: 6,
                     strokeOpacity: 0.85,
-                  },
-                });
-                polylines.forEach((poly: any) =>
-                  poly.setMap(mapInstanceRef.current),
+                    map: mapInstanceRef.current,
+                  });
+                  replacePolylines([poly]);
+                }
+
+                // Create or update Endpoint Markers
+                if (originMarkerRef.current && destMarkerRef.current) {
+                  originMarkerRef.current.setPosition(origin);
+                  destMarkerRef.current.setPosition(destination);
+                } else {
+                  createNavigationEndpointMarkers(
+                    origin,
+                    destination,
+                    targetUser,
+                  );
+                }
+
+                if (shouldFitBounds) {
+                  const bounds = new window.google.maps.LatLngBounds();
+                  bounds.extend(origin);
+                  bounds.extend(destination);
+                  if (route.viewport) {
+                    try {
+                      bounds.union(route.viewport);
+                    } catch {
+                      if (route.path && Array.isArray(route.path)) {
+                        route.path.forEach((pt: any) => bounds.extend(pt));
+                      }
+                    }
+                  } else if (route.path && route.path.length > 0) {
+                    route.path.forEach((pt: any) => bounds.extend(pt));
+                  }
+                  const isMobileViewport =
+                    typeof window !== "undefined" && window.innerWidth < 640;
+                  mapInstanceRef.current.fitBounds(
+                    bounds,
+                    isMobileViewport
+                      ? { top: 48, right: 32, bottom: 96, left: 32 }
+                      : 50,
+                  );
+                }
+
+                const distMiles = (
+                  (route.distanceMeters || 0) / 1609.34
+                ).toFixed(1);
+                const totalSec = Math.round(
+                  Number(route.durationMillis || 0) / 1000,
                 );
-                routePolylinesRef.current = polylines;
-              } else if (route.path && Array.isArray(route.path)) {
+                const totalMins = Math.max(1, Math.round(totalSec / 60));
+                const hrs = Math.floor(totalMins / 60);
+                const mins = totalMins % 60;
+                const durationText =
+                  hrs > 0 ? `${hrs} hr ${mins} min` : `${totalMins} mins`;
+
+                const leg = route.legs?.[0];
+                const parsedSteps = (leg?.steps || []).map((step: any) => ({
+                  instruction:
+                    step.navigationInstruction?.instructions ||
+                    step.instructions ||
+                    "Proceed along route",
+                  distance: step.distanceMeters
+                    ? `${(step.distanceMeters / 1609.34).toFixed(1)} mi`
+                    : "",
+                  duration: step.staticDurationMillis
+                    ? `${Math.max(1, Math.round(step.staticDurationMillis / 60000))} min`
+                    : "",
+                }));
+
+                lastRoutedOriginRef.current = origin;
+                lastRoutedDestRef.current = destination;
+
+                setNavState((prev) => ({
+                  ...prev,
+                  active: true,
+                  origin,
+                  destination,
+                  targetUser: targetUser || prev.targetUser,
+                  travelMode,
+                  distance: `${distMiles} mi`,
+                  duration: durationText,
+                  startAddress: "Your Current Location",
+                  endAddress: "",
+                  steps: parsedSteps,
+                  calculating: false,
+                  rerouting: false,
+                  error: null,
+                  permissionDenied: false,
+                }));
+                routeCalculated = true;
+              }
+            }
+          }
+        } catch (clientRouteErr) {
+          console.warn(
+            "Client Route.computeRoutes failed, falling back to server proxy:",
+            clientRouteErr,
+          );
+        }
+
+        // 3. Fallback: Call /api/navigation/route (which uses Routes API key from onSpotRN + OSRM)
+        if (!routeCalculated) {
+          try {
+            const res = await fetch("/api/navigation/route", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                origin,
+                destination,
+                travelMode,
+              }),
+            });
+            const data = await res.json();
+
+            if (data && data.success && data.encodedPolyline) {
+              const decodedPoints = decodePolyline(data.encodedPolyline);
+              if (decodedPoints.length > 0) {
                 const poly = new window.google.maps.Polyline({
-                  path: route.path,
+                  path: decodedPoints,
                   strokeColor: "#1f3d2a",
                   strokeWeight: 6,
                   strokeOpacity: 0.85,
                   map: mapInstanceRef.current,
                 });
-                routePolylinesRef.current = [poly];
-              }
+                replacePolylines([poly]);
 
-              // Create Endpoint Markers (Origin: Blue GPS beacon, Destination: Red Map Pin)
-              createNavigationEndpointMarkers(origin, destination, targetUser);
-
-              // Fit map bounds to route viewport or path + endpoints
-              const bounds = new window.google.maps.LatLngBounds();
-              bounds.extend(origin);
-              bounds.extend(destination);
-              if (route.viewport) {
-                try {
-                  bounds.union(route.viewport);
-                } catch {
-                  if (route.path && Array.isArray(route.path)) {
-                    route.path.forEach((pt: any) => bounds.extend(pt));
-                  }
+                if (originMarkerRef.current && destMarkerRef.current) {
+                  originMarkerRef.current.setPosition(origin);
+                  destMarkerRef.current.setPosition(destination);
+                } else {
+                  createNavigationEndpointMarkers(
+                    origin,
+                    destination,
+                    targetUser,
+                  );
                 }
-              } else if (route.path && route.path.length > 0) {
-                route.path.forEach((pt: any) => bounds.extend(pt));
+
+                if (shouldFitBounds) {
+                  const b = new window.google.maps.LatLngBounds();
+                  b.extend(origin);
+                  b.extend(destination);
+                  decodedPoints.forEach((pt) => b.extend(pt));
+                  const isMobileViewport =
+                    typeof window !== "undefined" && window.innerWidth < 640;
+                  mapInstanceRef.current.fitBounds(
+                    b,
+                    isMobileViewport
+                      ? { top: 48, right: 32, bottom: 96, left: 32 }
+                      : 50,
+                  );
+                }
+
+                lastRoutedOriginRef.current = origin;
+                lastRoutedDestRef.current = destination;
+
+                setNavState((prev) => ({
+                  ...prev,
+                  active: true,
+                  origin,
+                  destination,
+                  targetUser: targetUser || prev.targetUser,
+                  travelMode,
+                  distance: data.distanceText || "",
+                  duration: data.durationText || "",
+                  startAddress: "Your Current Location",
+                  endAddress: "",
+                  steps: data.steps || [],
+                  calculating: false,
+                  rerouting: false,
+                  error: null,
+                  permissionDenied: false,
+                }));
+                routeCalculated = true;
               }
-              mapInstanceRef.current.fitBounds(bounds, 50);
-
-              const distMiles = ((route.distanceMeters || 0) / 1609.34).toFixed(
-                1,
-              );
-              const totalSec = Math.round(
-                Number(route.durationMillis || 0) / 1000,
-              );
-              const totalMins = Math.max(1, Math.round(totalSec / 60));
-              const hrs = Math.floor(totalMins / 60);
-              const mins = totalMins % 60;
-              const durationText =
-                hrs > 0 ? `${hrs} hr ${mins} min` : `${totalMins} mins`;
-
-              const leg = route.legs?.[0];
-              const parsedSteps = (leg?.steps || []).map((step: any) => ({
-                instruction:
-                  step.navigationInstruction?.instructions ||
-                  step.instructions ||
-                  "Proceed along route",
-                distance: step.distanceMeters
-                  ? `${(step.distanceMeters / 1609.34).toFixed(1)} mi`
-                  : "",
-                duration: step.staticDurationMillis
-                  ? `${Math.max(1, Math.round(step.staticDurationMillis / 60000))} min`
-                  : "",
-              }));
-
+            } else {
+              throw new Error(data?.error || "Failed to calculate route");
+            }
+          } catch (proxyErr: any) {
+            console.error("Navigation route error:", proxyErr);
+            if (!isSilent) {
+              const errMsg =
+                proxyErr?.message ||
+                "Could not calculate route between your location and this user.";
               setNavState((prev) => ({
                 ...prev,
-                active: true,
-                origin,
-                destination,
-                targetUser: targetUser || prev.targetUser,
-                travelMode,
-                distance: `${distMiles} mi`,
-                duration: durationText,
-                startAddress: "Your Current Location",
-                endAddress: "",
-                steps: parsedSteps,
                 calculating: false,
-                error: null,
-                permissionDenied: false,
+                rerouting: false,
+                error: errMsg,
               }));
-              routeCalculated = true;
+              toast.error(errMsg);
+            } else {
+              setNavState((prev) => ({ ...prev, rerouting: false }));
             }
           }
         }
-      } catch (clientRouteErr) {
-        console.warn(
-          "Client Route.computeRoutes failed, falling back to server proxy:",
-          clientRouteErr,
-        );
-      }
-
-      // 3. Fallback: Call /api/navigation/route (which uses Routes API key from onSpotRN + OSRM)
-      if (!routeCalculated) {
-        try {
-          const res = await fetch("/api/navigation/route", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              origin,
-              destination,
-              travelMode,
-            }),
-          });
-          const data = await res.json();
-
-          if (data && data.success && data.encodedPolyline) {
-            const decodedPoints = decodePolyline(data.encodedPolyline);
-            if (decodedPoints.length > 0) {
-              const poly = new window.google.maps.Polyline({
-                path: decodedPoints,
-                strokeColor: "#1f3d2a",
-                strokeWeight: 6,
-                strokeOpacity: 0.85,
-                map: mapInstanceRef.current,
-              });
-              routePolylinesRef.current = [poly];
-
-              // Create Endpoint Markers (Origin: Blue GPS beacon, Destination: Red Map Pin)
-              createNavigationEndpointMarkers(origin, destination, targetUser);
-
-              const b = new window.google.maps.LatLngBounds();
-              b.extend(origin);
-              b.extend(destination);
-              decodedPoints.forEach((pt) => b.extend(pt));
-              mapInstanceRef.current.fitBounds(b, 50);
-
-              setNavState((prev) => ({
-                ...prev,
-                active: true,
-                origin,
-                destination,
-                targetUser: targetUser || prev.targetUser,
-                travelMode,
-                distance: data.distanceText || "",
-                duration: data.durationText || "",
-                startAddress: "Your Current Location",
-                endAddress: "",
-                steps: data.steps || [],
-                calculating: false,
-                error: null,
-                permissionDenied: false,
-              }));
-              routeCalculated = true;
-            }
-          } else {
-            throw new Error(data?.error || "Failed to calculate route");
-          }
-        } catch (proxyErr: any) {
-          console.error("Navigation route error:", proxyErr);
-          const errMsg =
-            proxyErr?.message ||
-            "Could not calculate route between your location and this user.";
-          setNavState((prev) => ({
-            ...prev,
-            calculating: false,
-            error: errMsg,
-          }));
-          toast.error(errMsg);
-        }
+      } finally {
+        isReroutingRef.current = false;
       }
     },
     [clearRoutePolylines, decodePolyline, createNavigationEndpointMarkers],
   );
 
-  // Start In-App Navigation by requesting user's current GPS location
+  calculateRouteRef.current = calculateRoute;
+
+  // Start In-App Navigation using continuous GPS tracking (watchPosition)
   const handleStartNavigation = useCallback(
     (user: any) => {
-      const destLat = Number(user.latitude);
-      const destLng = Number(user.longitude);
+      const destLat = Number(user?.latitude);
+      const destLng = Number(user?.longitude);
 
       if (isNaN(destLat) || isNaN(destLng)) {
         toast.error("User does not have valid coordinates recorded.");
         return;
       }
 
+      // Stop any previous watcher and reset reroute state
+      stopLocationWatch();
+      lastRoutedOriginRef.current = null;
+      lastRoutedDestRef.current = null;
+      lastRerouteAtRef.current = 0;
+      isReroutingRef.current = false;
+
       setActiveSelectedUser(null);
+      setNavDetailsExpanded(false);
 
       if (typeof window === "undefined" || !navigator.geolocation) {
         setNavState({
@@ -1761,6 +1954,9 @@ export default function UsersMap({
           steps: [],
           showSteps: false,
           calculating: false,
+          rerouting: false,
+          gpsAccuracy: null,
+          lastGpsAt: null,
           error:
             "Geolocation is not supported by your browser. In-app navigation is not possible without location permission.",
           permissionDenied: true,
@@ -1775,31 +1971,102 @@ export default function UsersMap({
         targetUser: user,
         destination: { lat: destLat, lng: destLng },
         calculating: true,
+        rerouting: false,
         permissionDenied: false,
         error: null,
       }));
 
-      navigator.geolocation.getCurrentPosition(
+      let receivedInitialFix = false;
+
+      const watchId = navigator.geolocation.watchPosition(
         (pos) => {
           const origin = {
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
           };
-          calculateRoute(
-            origin,
-            { lat: destLat, lng: destLng },
-            "DRIVING",
-            user,
+          const accuracy = Number.isFinite(pos.coords.accuracy)
+            ? Math.round(pos.coords.accuracy)
+            : null;
+          const now = Date.now();
+
+          if (!receivedInitialFix) {
+            receivedInitialFix = true;
+            setNavState((prev) => ({
+              ...prev,
+              origin,
+              gpsAccuracy: accuracy,
+              lastGpsAt: now,
+            }));
+            calculateRoute(
+              origin,
+              { lat: destLat, lng: destLng },
+              navStateRef.current.travelMode || "DRIVING",
+              user,
+              { silent: false, fitBounds: true },
+            );
+            return;
+          }
+
+          // Smoothly move the admin's blue location marker in-place
+          originMarkerRef.current?.setPosition?.(origin);
+          setNavState((prev) =>
+            prev.active
+              ? {
+                  ...prev,
+                  origin,
+                  gpsAccuracy: accuracy,
+                  lastGpsAt: now,
+                }
+              : prev,
           );
+
+          // Throttle automatic route recalculation by distance moved and cooldown
+          const lastOrigin = lastRoutedOriginRef.current;
+          const currentDest =
+            navStateRef.current.destination || { lat: destLat, lng: destLng };
+          if (
+            lastOrigin &&
+            !isReroutingRef.current &&
+            now - lastRerouteAtRef.current >= NAV_REROUTE_MIN_INTERVAL_MS &&
+            haversineMeters(lastOrigin, origin) >= NAV_REROUTE_ORIGIN_METERS
+          ) {
+            calculateRoute(
+              origin,
+              currentDest,
+              navStateRef.current.travelMode || "DRIVING",
+              navStateRef.current.targetUser || user,
+              { silent: true, fitBounds: false },
+            );
+          }
         },
         (err) => {
-          console.warn("Geolocation permission error:", err);
+          console.warn("Geolocation watch error:", err);
+
+          // If permission is revoked, stop watching and show the permission overlay
+          if (err.code === 1) {
+            stopLocationWatch();
+            const msg =
+              "Location permission was denied. In-app navigation is not possible without permission to access your current location.";
+            setNavState((prev) => ({
+              ...prev,
+              active: true,
+              targetUser: user,
+              calculating: false,
+              rerouting: false,
+              permissionDenied: true,
+              error: msg,
+            }));
+            toast.error(msg);
+            return;
+          }
+
+          // Keep the existing route alive on transient GPS timeouts after the first fix
+          if (receivedInitialFix) return;
+
+          stopLocationWatch();
           let msg =
-            "Location permission was denied. In-app navigation is not possible without permission to access your current location.";
-          if (err.code === 2) {
-            msg =
-              "Could not determine your GPS location. Please check your device location settings.";
-          } else if (err.code === 3) {
+            "Could not determine your GPS location. Please check your device location settings.";
+          if (err.code === 3) {
             msg = "Location request timed out. Please try again.";
           }
           setNavState((prev) => ({
@@ -1807,24 +2074,33 @@ export default function UsersMap({
             active: true,
             targetUser: user,
             calculating: false,
-            permissionDenied: true,
+            rerouting: false,
+            permissionDenied: false,
             error: msg,
           }));
           toast.error(msg);
         },
         {
           enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 30000,
+          timeout: 15000,
+          maximumAge: 5000,
         },
       );
+
+      geoWatchIdRef.current = watchId;
     },
-    [calculateRoute],
+    [calculateRoute, stopLocationWatch],
   );
 
-  // Exit in-app navigation and clear the route polyline from the map
+  // Exit in-app navigation, stop GPS watch, and clear the route polyline from the map
   const handleExitNavigation = useCallback(() => {
+    stopLocationWatch();
+    lastRoutedOriginRef.current = null;
+    lastRoutedDestRef.current = null;
+    lastRerouteAtRef.current = 0;
+    isReroutingRef.current = false;
     clearRoutePolylines();
+    setNavDetailsExpanded(false);
     setNavState({
       active: false,
       targetUser: null,
@@ -1838,10 +2114,23 @@ export default function UsersMap({
       steps: [],
       showSteps: false,
       calculating: false,
+      rerouting: false,
+      gpsAccuracy: null,
+      lastGpsAt: null,
       error: null,
       permissionDenied: false,
     });
-  }, [clearRoutePolylines]);
+  }, [clearRoutePolylines, stopLocationWatch]);
+
+  // Recenter map on the admin's live GPS location
+  const handleRecenterOnAdmin = useCallback(() => {
+    if (!mapInstanceRef.current || !navState.origin) return;
+    userInteractedRef.current = true;
+    mapInstanceRef.current.panTo(navState.origin);
+    if ((mapInstanceRef.current.getZoom() || 0) < 15) {
+      mapInstanceRef.current.setZoom(15);
+    }
+  }, [navState.origin]);
 
   // Change travel mode (Driving, Walking, Bicycling, Transit)
   const handleTravelModeChange = (mode: string) => {
@@ -1851,6 +2140,7 @@ export default function UsersMap({
       navState.destination,
       mode,
       navState.targetUser,
+      { silent: false, fitBounds: true },
     );
   };
 
@@ -2474,10 +2764,10 @@ export default function UsersMap({
 
         {/* 1. Location Permission Denied Dialog */}
         {navState.active && navState.permissionDenied && (
-          <div className="absolute top-3 left-3 z-[25] bg-white rounded-xl p-4 shadow-xl border border-amber-200 max-w-sm w-[92%] sm:w-84 animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="absolute bottom-2 inset-x-2 sm:bottom-auto sm:right-auto sm:top-3 sm:left-3 z-[25] bg-white rounded-xl p-3.5 sm:p-4 shadow-xl border border-amber-200 sm:max-w-sm sm:w-84 animate-in fade-in slide-in-from-bottom-2 sm:slide-in-from-top-2 duration-200">
             <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <ShieldAlert className="w-5 h-5 text-amber-600" />
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600" />
               </div>
               <div className="flex-1 min-w-0">
                 <h4 className="text-xs font-bold text-gray-900">
@@ -2523,41 +2813,128 @@ export default function UsersMap({
           </div>
         )}
 
-        {/* 2. Active In-App Navigation Card */}
+        {/* 2. Active In-App Navigation Card (compact bottom bar on mobile, floating card on desktop) */}
         {navState.active && !navState.permissionDenied && (
-          <div className="absolute top-3 left-3 z-[25] bg-white/95 backdrop-blur-md rounded-xl p-4 shadow-xl border border-emerald-100 max-w-sm w-[92%] sm:w-84 animate-in fade-in slide-in-from-top-2 duration-200">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-2.5 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center">
+          <div className="absolute bottom-2 inset-x-2 sm:bottom-auto sm:right-auto sm:top-3 sm:left-3 z-[25] bg-white/95 backdrop-blur-md rounded-xl shadow-xl border border-emerald-100 sm:max-w-sm sm:w-84 max-h-[68%] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2 sm:slide-in-from-top-2 duration-200">
+            {/* Compact Mobile Summary Bar / Desktop Header */}
+            <div className="p-3 sm:p-4 sm:pb-2.5 flex items-center justify-between gap-2 sm:border-b sm:border-gray-100 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
                   <Navigation className="w-3.5 h-3.5" />
                 </span>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">
+                <div className="min-w-0 flex-1">
+                  {/* Mobile compact ETA & distance line */}
+                  {!navState.calculating &&
+                  !navState.error &&
+                  navState.distance ? (
+                    <div className="flex sm:hidden items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-bold text-emerald-900">
+                        {navState.duration}
+                      </span>
+                      <span className="text-gray-300">•</span>
+                      <span className="text-xs font-semibold text-gray-700">
+                        {navState.distance}
+                      </span>
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                      {navState.rerouting && (
+                        <span className="text-[10px] font-medium text-emerald-700">
+                          Rerouting…
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {/* Desktop header / Mobile fallback title */}
+                  <div
+                    className={`${
+                      !navState.calculating &&
+                      !navState.error &&
+                      navState.distance
+                        ? "hidden sm:flex"
+                        : "flex"
+                    } items-center gap-1.5`}
+                  >
+                    <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide truncate">
                       Live Route Navigation
                     </span>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
+                    {navState.rerouting && (
+                      <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                        Rerouting…
+                      </span>
+                    )}
                   </div>
-                  <h4 className="text-xs font-semibold text-gray-800 truncate max-w-[180px]">
+
+                  <h4 className="text-[11px] sm:text-xs font-medium sm:font-semibold text-gray-600 sm:text-gray-800 truncate">
                     To: {getDisplayName(navState.targetUser)}
                   </h4>
+                  {navState.lastGpsAt && (
+                    <p className="hidden sm:block text-[10px] text-gray-400">
+                      GPS updated{" "}
+                      {new Date(navState.lastGpsAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      })}
+                      {navState.gpsAccuracy !== null
+                        ? ` (±${navState.gpsAccuracy}m)`
+                        : ""}
+                    </p>
+                  )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleExitNavigation}
-                className="p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-md transition-colors cursor-pointer"
-                title="Exit Navigation"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {/* Mobile quick recenter */}
+                {!navState.calculating &&
+                  !navState.error &&
+                  navState.origin && (
+                    <button
+                      type="button"
+                      onClick={handleRecenterOnAdmin}
+                      className="sm:hidden p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                      title="Recenter on your live location"
+                    >
+                      <LocateFixed className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                {/* Mobile expand / collapse details toggle */}
+                {!navState.calculating &&
+                  !navState.error &&
+                  navState.distance && (
+                    <button
+                      type="button"
+                      onClick={() => setNavDetailsExpanded((prev) => !prev)}
+                      className="sm:hidden p-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors cursor-pointer"
+                      title={
+                        navDetailsExpanded ? "Hide route details" : "Route details"
+                      }
+                      aria-expanded={navDetailsExpanded}
+                    >
+                      {navDetailsExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={handleExitNavigation}
+                  className="p-1.5 sm:p-1 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-md transition-colors cursor-pointer"
+                  title="Exit Navigation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Calculating State */}
             {navState.calculating && (
-              <div className="py-6 flex flex-col items-center justify-center text-center space-y-2">
-                <Loader2 className="w-6 h-6 animate-spin text-emerald-700" />
+              <div className="px-3 pb-3 sm:p-6 flex items-center sm:flex-col justify-center gap-2.5 text-center sm:space-y-2">
+                <Loader2 className="w-4 h-4 sm:w-6 sm:h-6 animate-spin text-emerald-700 shrink-0" />
                 <p className="text-xs font-medium text-gray-700">
                   Requesting GPS & calculating optimal route...
                 </p>
@@ -2566,7 +2943,7 @@ export default function UsersMap({
 
             {/* Error State */}
             {!navState.calculating && navState.error && (
-              <div className="py-3 text-center space-y-2">
+              <div className="px-3 pb-3 sm:p-4 text-center space-y-2">
                 <p className="text-xs text-red-600 font-medium">
                   {navState.error}
                 </p>
@@ -2580,11 +2957,30 @@ export default function UsersMap({
               </div>
             )}
 
-            {/* Route Stats & Mode Selection */}
+            {/* Route Stats & Mode Selection (always visible on desktop, expandable on mobile) */}
             {!navState.calculating && !navState.error && navState.distance && (
-              <div className="space-y-3 pt-2.5">
-                {/* Distance & Duration */}
-                <div className="flex items-center justify-between bg-emerald-50/70 p-2.5 rounded-lg border border-emerald-100">
+              <div
+                className={`${
+                  navDetailsExpanded ? "block" : "hidden sm:block"
+                } px-3 pb-3 pt-2 sm:p-4 sm:pt-2.5 border-t border-gray-100 sm:border-t-0 space-y-2.5 sm:space-y-3 overflow-y-auto`}
+              >
+                {/* Mobile GPS accuracy line */}
+                {navState.lastGpsAt && (
+                  <p className="sm:hidden text-[10px] text-gray-400">
+                    GPS updated{" "}
+                    {new Date(navState.lastGpsAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })}
+                    {navState.gpsAccuracy !== null
+                      ? ` (±${navState.gpsAccuracy}m)`
+                      : ""}
+                  </p>
+                )}
+
+                {/* Distance & Duration (desktop card; mobile already shows it in compact header) */}
+                <div className="hidden sm:flex items-center justify-between bg-emerald-50/70 p-2.5 rounded-lg border border-emerald-100">
                   <div>
                     <span className="text-[10px] text-emerald-700 font-medium block">
                       Estimated Duration
@@ -2618,7 +3014,7 @@ export default function UsersMap({
                         key={m.mode}
                         type="button"
                         onClick={() => handleTravelModeChange(m.mode)}
-                        className={`flex-1 py-1 rounded-md text-[10.5px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        className={`flex-1 py-1.5 sm:py-1 rounded-md text-[10.5px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                           isActive
                             ? "bg-[#1f3d2a] text-white shadow-xs"
                             : "text-gray-600 hover:text-gray-900 hover:bg-white/60"
@@ -2626,7 +3022,7 @@ export default function UsersMap({
                         title={m.label}
                       >
                         <IconComponent className="w-3 h-3" />
-                        <span className="hidden sm:inline">{m.label}</span>
+                        <span>{m.label}</span>
                       </button>
                     );
                   })}
@@ -2657,7 +3053,7 @@ export default function UsersMap({
                     </button>
 
                     {navState.showSteps && (
-                      <div className="max-h-48 overflow-y-auto p-2 space-y-2 divide-y divide-gray-100 text-[11px] bg-white">
+                      <div className="max-h-40 sm:max-h-48 overflow-y-auto p-2 space-y-2 divide-y divide-gray-100 text-[11px] bg-white">
                         {navState.steps.map((step, idx) => (
                           <div
                             key={idx}
@@ -2681,8 +3077,16 @@ export default function UsersMap({
                   </div>
                 )}
 
-                {/* Actions: Exit Navigation & External Fallback */}
+                {/* Actions: Recenter, Exit Navigation & External Fallback */}
                 <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleRecenterOnAdmin}
+                    className="hidden sm:inline-flex py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs transition-colors cursor-pointer"
+                    title="Recenter on your live location"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={handleExitNavigation}
