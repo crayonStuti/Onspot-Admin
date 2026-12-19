@@ -31,7 +31,7 @@ import { EditMembershipModal } from "./components/EditMembershipModal";
 import { SuspendUserModal } from "./components/SuspendUserModal";
 import { ResetPasswordModal } from "./components/ResetPasswordModal";
 import { UserLicensesModal } from "./components/UserLicensesModal";
-import UsersMap from "./components/UsersMap";
+import UsersMap, { resolveCoordinates } from "./components/UsersMap";
 
 export default function UsersPage() {
   const router = useRouter();
@@ -272,25 +272,7 @@ export default function UsersPage() {
 
   // Helper to check if a user has valid recorded coordinates
   const hasUserLocation = (u: UserItem): boolean => {
-    const loc = u.location;
-    if (
-      loc &&
-      typeof loc.latitude === "number" &&
-      typeof loc.longitude === "number" &&
-      !isNaN(loc.latitude) &&
-      !isNaN(loc.longitude) &&
-      (loc.latitude !== 0 || loc.longitude !== 0)
-    ) {
-      return true;
-    }
-    const directLat = Number((u as any).latitude ?? u.profile?.latitude);
-    const directLng = Number((u as any).longitude ?? u.profile?.longitude);
-    return (
-      !isNaN(directLat) &&
-      !isNaN(directLng) &&
-      directLat !== 0 &&
-      directLng !== 0
-    );
+    return resolveCoordinates(u, false) !== null;
   };
 
   const handleToggleSelectUser = (id: string) => {

@@ -36,6 +36,7 @@ import {
   LocateFixed,
   CornerUpRight,
   FileBadge,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -172,34 +173,46 @@ function getDeterministicOffset(id: string): [number, number] {
   return [latOffset, lngOffset];
 }
 
+const hasCoordValue = (val: unknown): boolean =>
+  val !== null && val !== undefined && val !== "";
+
 export function resolveCoordinates(
   u: any,
   fallbackToState: boolean = false,
 ): [number, number] | null {
-  // 1. Check u.location object (from live location tracking)
+  if (!u || typeof u !== "object") return null;
+
+  // 1. Check u.location object (from live location tracking; coerce numeric strings from Postgres DECIMAL)
   const loc = u.location;
-  if (
-    loc &&
-    typeof loc.latitude === "number" &&
-    typeof loc.longitude === "number" &&
-    !isNaN(loc.latitude) &&
-    !isNaN(loc.longitude) &&
-    (loc.latitude !== 0 || loc.longitude !== 0)
-  ) {
-    return [loc.latitude, loc.longitude];
+  if (loc && typeof loc === "object") {
+    const rawLocLat = loc.latitude ?? loc.lat;
+    const rawLocLng = loc.longitude ?? loc.lng;
+    if (hasCoordValue(rawLocLat) && hasCoordValue(rawLocLng)) {
+      const locLat = Number(rawLocLat);
+      const locLng = Number(rawLocLng);
+      if (
+        Number.isFinite(locLat) &&
+        Number.isFinite(locLng) &&
+        (locLat !== 0 || locLng !== 0)
+      ) {
+        return [locLat, locLng];
+      }
+    }
   }
 
   // 2. Check direct latitude & longitude properties
-  const directLat = Number(u.latitude ?? u.lat ?? u.profile?.latitude);
-  const directLng = Number(u.longitude ?? u.lng ?? u.profile?.longitude);
-
-  if (
-    !isNaN(directLat) &&
-    !isNaN(directLng) &&
-    directLat !== 0 &&
-    directLng !== 0
-  ) {
-    return [directLat, directLng];
+  const rawDirectLat = u.latitude ?? u.lat ?? u.profile?.latitude;
+  const rawDirectLng = u.longitude ?? u.lng ?? u.profile?.longitude;
+  if (hasCoordValue(rawDirectLat) && hasCoordValue(rawDirectLng)) {
+    const directLat = Number(rawDirectLat);
+    const directLng = Number(rawDirectLng);
+    if (
+      Number.isFinite(directLat) &&
+      Number.isFinite(directLng) &&
+      (directLat !== 0 || directLng !== 0)
+    ) {
+      return [directLat, directLng];
+    }
   }
 
   if (!fallbackToState) return null;
@@ -319,6 +332,87 @@ interface UsersMapProps {
 
 // Minimum zoom level required to trigger live map fetches (Backend clustering supports world zoom >= 2)
 const MIN_FETCH_ZOOM = 2;
+const LIVE_POLL_INTERVAL_MS = 10000;
+const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
+
+type PresenceKey = "active" | "idle" | "offline";
+
+const PRESENCE_META: Record<
+  PresenceKey,
+  {
+    key: PresenceKey;
+    label: string;
+    fill: string;
+    halo: string;
+    dotHex: string;
+    badgeClass: string;
+    dotClass: string;
+  }
+> = {
+  active: {
+    key: "active",
+    label: "Online",
+    fill: "#10b981",
+    halo: "rgba(16, 185, 129, 0.22)",
+    dotHex: "#047857",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    dotClass: "bg-emerald-500",
+  },
+  idle: {
+    key: "idle",
+    label: "Idle",
+    fill: "#F59E0B",
+    halo: "rgba(245, 158, 11, 0.22)",
+    dotHex: "#B45309",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+    dotClass: "bg-amber-500",
+  },
+  offline: {
+    key: "offline",
+    label: "Offline",
+    fill: "#ef4444",
+    halo: "rgba(239, 68, 68, 0.20)",
+    dotHex: "#b91c1c",
+    badgeClass: "bg-red-50 text-red-700 border-red-200",
+    dotClass: "bg-red-500",
+  },
+};
+
+function getPresenceInfo(u: any) {
+  const raw = String(u?.presence_status || "").toLowerCase();
+  if (raw === "active") return PRESENCE_META.active;
+  if (raw === "idle") return PRESENCE_META.idle;
+  if (raw === "offline") return PRESENCE_META.offline;
+
+  // Live-map point records come from the active window even if presence_status is omitted
+  if (u?.type === "point") return PRESENCE_META.active;
+
+  if (u?.last_activity_at) {
+    const ts = new Date(u.last_activity_at).getTime();
+    if (!Number.isNaN(ts) && Date.now() - ts <= ACTIVE_WINDOW_MS) {
+      return PRESENCE_META.active;
+    }
+  }
+  return PRESENCE_META.offline;
+}
+
+function buildUserMarkerIcon(presence: (typeof PRESENCE_META)[PresenceKey]) {
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 38 38">
+        <circle cx="19" cy="19" r="17" fill="${presence.halo}" />
+        <circle cx="19" cy="19" r="12" fill="${presence.fill}" stroke="#ffffff" stroke-width="2.5" />
+        <circle cx="26" cy="12" r="4" fill="${presence.dotHex}" stroke="#ffffff" stroke-width="1.5" />
+      </svg>
+    `)}`,
+    scaledSize: window.google?.maps?.Size
+      ? new window.google.maps.Size(38, 38)
+      : undefined,
+    anchor: window.google?.maps?.Point
+      ? new window.google.maps.Point(19, 19)
+      : undefined,
+  };
+}
 
 export default function UsersMap({
   fallbackUsers,
@@ -335,18 +429,41 @@ export default function UsersMap({
   const mapInstanceRef = useRef<any>(null);
   const mapInitializedRef = useRef(false);
   const markersMapRef = useRef<Map<string, any>>(new Map());
+  const latestLiveUsersByIdRef = useRef<Map<string, LiveMapUser>>(new Map());
+  const latestClustersByIdRef = useRef<Map<string, LiveMapCluster>>(new Map());
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const hasAppliedDefaultCenterRef = useRef(false);
+  const fallbackUsersRef = useRef(fallbackUsers);
+  fallbackUsersRef.current = fallbackUsers;
+  const latestRequestIdRef = useRef(0);
+  const hasAutoFramedLiveUsersRef = useRef(false);
+  const userInteractedRef = useRef(false);
+  const mapSelectedStateRef = useRef(mapSelectedState);
+  mapSelectedStateRef.current = mapSelectedState;
+  const selectedUserRef = useRef(selectedUser);
+  selectedUserRef.current = selectedUser;
 
   const filterParamsKey = useMemo(
     () => JSON.stringify(filterParams || {}),
     [filterParams],
   );
+  const hasActiveFilters = useMemo(
+    () =>
+      Boolean(
+        filterParams?.search?.trim() ||
+          filterParams?.status ||
+          filterParams?.plan_level ||
+          filterParams?.state_name ||
+          filterParams?.joined_at,
+      ),
+    [filterParams],
+  );
   const prevFilterKeyRef = useRef<string>(filterParamsKey);
-  const shouldCenterOnFilteredUserRef = useRef<boolean>(true);
+  const shouldCenterOnFilteredUserRef = useRef<boolean>(false);
 
   const [mapLoaded, setMapLoaded] = useState(false);
   const [loadingPins, setLoadingPins] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [zoomTooLow, setZoomTooLow] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [liveUsers, setLiveUsers] = useState<LiveMapUser[]>([]);
@@ -425,15 +542,58 @@ export default function UsersMap({
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
+  const fitMapToLiveItems = useCallback(
+    (map: any, clusters: LiveMapCluster[], points: LiveMapUser[]) => {
+      if (!map || !window.google?.maps) return false;
+      const total = clusters.length + points.length;
+      if (total === 0) return false;
+
+      if (points.length === 1 && clusters.length === 0) {
+        const lat = Number(points[0].latitude);
+        const lng = Number(points[0].longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+        map.panTo({ lat, lng });
+        if ((map.getZoom() || 0) < 11) {
+          map.setZoom(11);
+        }
+        return true;
+      }
+
+      const bounds = new window.google.maps.LatLngBounds();
+      clusters.forEach((c) => {
+        const lat = Number(c.latitude);
+        const lng = Number(c.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          bounds.extend({ lat, lng });
+        }
+      });
+      points.forEach((u) => {
+        const lat = Number(u.latitude);
+        const lng = Number(u.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          bounds.extend({ lat, lng });
+        }
+      });
+
+      map.fitBounds(bounds, 40);
+      return true;
+    },
+    [],
+  );
+
   // Helper to fetch live map users from backend API with current bounding box + filters
   const fetchMapUsersForBounds = useCallback(
-    async (bounds: any, zoomLevel: number) => {
+    async (
+      bounds: any,
+      zoomLevel: number,
+      options: { silent?: boolean } = {},
+    ) => {
       if (!bounds) return;
 
       // Protection: if zoom level is too far out (e.g. world level), skip fetching to prevent browser crash
       if (zoomLevel < MIN_FETCH_ZOOM) {
         setZoomTooLow(true);
-        setLoadingPins(false);
+        if (!options.silent) setLoadingPins(false);
         return;
       }
       setZoomTooLow(false);
@@ -443,8 +603,14 @@ export default function UsersMap({
 
       const minLat = Number(sw.lat().toFixed(4));
       const maxLat = Number(ne.lat().toFixed(4));
-      const minLng = Number(sw.lng().toFixed(4));
-      const maxLng = Number(ne.lng().toFixed(4));
+      let minLng = Number(sw.lng().toFixed(4));
+      let maxLng = Number(ne.lng().toFixed(4));
+
+      // Handle Google Maps world/antimeridian wrap-around at low zoom so SQL/Supercluster bbox stays valid
+      if (minLng > maxLng || zoomLevel <= MIN_FETCH_ZOOM) {
+        minLng = -180;
+        maxLng = 180;
+      }
 
       const apiParams: LiveMapUsersParams = {
         minLat,
@@ -457,12 +623,18 @@ export default function UsersMap({
         search: filterParams?.search,
         status: filterParams?.status,
         plan_level: filterParams?.plan_level,
+        state_name: filterParams?.state_name,
         joined_at: filterParams?.joined_at,
       };
 
-      setLoadingPins(true);
+      const requestId = ++latestRequestIdRef.current;
+      if (!options.silent) {
+        setLoadingPins(true);
+      }
+
       try {
         const res = await getLiveMapUsers(apiParams);
+        if (requestId !== latestRequestIdRef.current) return;
 
         // Store live clustering summary if provided by backend
         if (res && res.summary) {
@@ -523,12 +695,26 @@ export default function UsersMap({
 
         setLiveClusters(clusters);
         setLiveUsers(points);
+        setLastUpdatedAt(new Date());
+
+        // Frame active live users once when they first appear, unless user already interacted or selected a state/user
+        if (
+          !hasAutoFramedLiveUsersRef.current &&
+          !userInteractedRef.current &&
+          !mapSelectedStateRef.current &&
+          !selectedUserRef.current &&
+          (clusters.length > 0 || points.length > 0)
+        ) {
+          hasAutoFramedLiveUsersRef.current = true;
+          fitMapToLiveItems(mapInstanceRef.current, clusters, points);
+        }
       } catch (err: any) {
+        if (requestId !== latestRequestIdRef.current) return;
         console.warn("Live map API fallback to local users:", err);
         setMapSummary(null);
         setLiveClusters([]);
         // Fallback to plotting table users that have valid coordinates
-        const fallbackList: LiveMapUser[] = fallbackUsers
+        const fallbackList: LiveMapUser[] = fallbackUsersRef.current
           .map((u) => {
             const coords = resolveCoordinates(u, false);
             if (!coords) return null;
@@ -540,11 +726,15 @@ export default function UsersMap({
           })
           .filter(Boolean) as LiveMapUser[];
         setLiveUsers(fallbackList);
+        setLastUpdatedAt(new Date());
       } finally {
-        setLoadingPins(false);
+        if (requestId === latestRequestIdRef.current) {
+          setLoadingPins(false);
+          setManualRefreshing(false);
+        }
       }
     },
-    [fallbackUsers, filterParams],
+    [filterParams, fitMapToLiveItems],
   );
 
   const fetchMapUsersForBoundsRef = useRef(fetchMapUsersForBounds);
@@ -563,34 +753,14 @@ export default function UsersMap({
       setMapError(null);
 
       try {
-        // Initial center check: find first user from table with valid coordinates
-        let defaultCenter = { lat: 39.8283, lng: -98.5795 };
-        let defaultZoom = 4;
-
-        if (!mapSelectedState) {
-          const firstWithCoords = fallbackUsers.find((u) => {
-            return resolveCoordinates(u, false) !== null;
-          });
-
-          if (firstWithCoords) {
-            const coords = resolveCoordinates(firstWithCoords, false);
-            if (coords) {
-              defaultCenter = { lat: coords[0], lng: coords[1] };
-              defaultZoom = 12;
-              hasAppliedDefaultCenterRef.current = true;
-              setActiveSelectedUser({
-                ...firstWithCoords,
-                latitude: coords[0],
-                longitude: coords[1],
-              });
-            }
-          }
-        }
+        // Start with a wide overview so live users in any region are captured on the initial bounds fetch
+        const defaultCenter = { lat: 20, lng: 0 };
+        const defaultZoom = 2;
 
         const map = new window.google.maps.Map(mapContainerRef.current, {
           center: defaultCenter,
           zoom: defaultZoom,
-          minZoom: 3,
+          minZoom: MIN_FETCH_ZOOM,
           maxZoom: 19,
           mapTypeControl: false,
           streetViewControl: false,
@@ -617,12 +787,17 @@ export default function UsersMap({
           zoomToState(mapSelectedState);
         }
 
+        // Mark manual user interaction so auto-framing never fights user panning
+        map.addListener("dragstart", () => {
+          userInteractedRef.current = true;
+        });
+
         // Listen for bounds change on 'idle' event (debounced)
         map.addListener("idle", () => {
           if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
           debounceTimerRef.current = setTimeout(() => {
             const currentBounds = map.getBounds();
-            const currentZoom = map.getZoom() || 4;
+            const currentZoom = map.getZoom() || defaultZoom;
             if (fetchMapUsersForBoundsRef.current) {
               fetchMapUsersForBoundsRef.current(currentBounds, currentZoom);
             }
@@ -823,16 +998,15 @@ export default function UsersMap({
     }
   }, [mapSelectedState, mapLoaded, zoomToState]);
 
-  // When filter parameters change, arm the ref so the next fallbackUsers update centers the map
+  // When filter parameters change, arm centering on filtered results only if a filter is active
   useEffect(() => {
     if (filterParamsKey !== prevFilterKeyRef.current) {
       prevFilterKeyRef.current = filterParamsKey;
-      shouldCenterOnFilteredUserRef.current = true;
+      shouldCenterOnFilteredUserRef.current = hasActiveFilters;
     }
-  }, [filterParamsKey]);
+  }, [filterParamsKey, hasActiveFilters]);
 
-  // When table users load initially or update after applying filters,
-  // pan to the first user with coords, or fallback to full US if none have coords
+  // When an explicit filter is active and table users update, pan to the first matched user if needed
   useEffect(() => {
     if (!mapInstanceRef.current || !window.google?.maps || !mapLoaded) {
       return;
@@ -843,7 +1017,7 @@ export default function UsersMap({
       return;
     }
 
-    if (shouldCenterOnFilteredUserRef.current) {
+    if (shouldCenterOnFilteredUserRef.current && hasActiveFilters) {
       const firstWithCoords = fallbackUsers.find((u) => {
         return resolveCoordinates(u, false) !== null;
       });
@@ -852,7 +1026,6 @@ export default function UsersMap({
         const coords = resolveCoordinates(firstWithCoords, false);
         if (coords) {
           shouldCenterOnFilteredUserRef.current = false;
-          hasAppliedDefaultCenterRef.current = true;
           mapInstanceRef.current.panTo({ lat: coords[0], lng: coords[1] });
           mapInstanceRef.current.setZoom(12);
           setActiveSelectedUser({
@@ -860,50 +1033,81 @@ export default function UsersMap({
             latitude: coords[0],
             longitude: coords[1],
           });
-          return;
         }
       }
-
-      // If fallbackUsers has no users with coords on initial setup
-      if (!hasAppliedDefaultCenterRef.current) {
-        shouldCenterOnFilteredUserRef.current = false;
-        hasAppliedDefaultCenterRef.current = true;
-        mapInstanceRef.current.panTo({ lat: 39.8283, lng: -98.5795 });
-        mapInstanceRef.current.setZoom(4);
-        setActiveSelectedUser(null);
-      }
     }
-  }, [fallbackUsers, mapLoaded, mapSelectedState]);
+  }, [fallbackUsers, mapLoaded, mapSelectedState, hasActiveFilters]);
 
-  // Refetch when filter parameters change
+  // Refetch when filter parameters change or map loads
   useEffect(() => {
     if (mapInstanceRef.current && mapLoaded) {
       const bounds = mapInstanceRef.current.getBounds();
-      const zoom = mapInstanceRef.current.getZoom() || 4;
-      fetchMapUsersForBounds(bounds, zoom);
+      const zoom = mapInstanceRef.current.getZoom() || 2;
+      if (bounds) {
+        fetchMapUsersForBounds(bounds, zoom);
+      }
     }
   }, [filterParams, mapLoaded, fetchMapUsersForBounds]);
+
+  // Real-time background polling + window focus/visibility sync
+  useEffect(() => {
+    if (!mapLoaded || !mapInstanceRef.current || mapError) return;
+
+    const syncLiveNow = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      const bounds = map.getBounds();
+      const zoom = map.getZoom() || 2;
+      if (bounds) {
+        fetchMapUsersForBoundsRef.current(bounds, zoom, { silent: true });
+      }
+    };
+
+    const intervalId = setInterval(syncLiveNow, LIVE_POLL_INTERVAL_MS);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) syncLiveNow();
+    };
+    window.addEventListener("focus", syncLiveNow);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener("focus", syncLiveNow);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [mapLoaded, mapError]);
 
   // Sync markers whenever liveUsers or liveClusters change (diff in-place without drop animation to avoid double-bounce)
   useEffect(() => {
     if (!mapInstanceRef.current || !window.google?.maps) return;
 
     const map = mapInstanceRef.current;
-
-    // Custom pulsing green bubble marker SVG icon
-    const greenBubbleIcon = {
-      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
-        <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 38 38">
-          <circle cx="19" cy="19" r="17" fill="rgba(16, 185, 129, 0.22)" />
-          <circle cx="19" cy="19" r="12" fill="#10b981" stroke="#ffffff" stroke-width="2.5" />
-          <circle cx="26" cy="12" r="4" fill="#047857" stroke="#ffffff" stroke-width="1.5" />
-        </svg>
-      `)}`,
-      scaledSize: new window.google.maps.Size(38, 38),
-      anchor: new window.google.maps.Point(19, 19),
-    };
-
     const currentMarkerKeys = new Set<string>();
+
+    // Keep lookup maps fresh so marker click handlers never read stale closures
+    const nextClustersById = new Map<string, LiveMapCluster>();
+    liveClusters.forEach((c) => nextClustersById.set(String(c.cluster_id), c));
+    latestClustersByIdRef.current = nextClustersById;
+
+    const nextUsersById = new Map<string, LiveMapUser>();
+    liveUsers.forEach((u) => nextUsersById.set(String(u.id), u));
+    latestLiveUsersByIdRef.current = nextUsersById;
+
+    // Keep currently open user card synchronized with fresh location & presence updates
+    setActiveSelectedUser((prev: any) => {
+      if (!prev?.id) return prev;
+      const fresh = nextUsersById.get(String(prev.id));
+      if (!fresh) return prev;
+      return {
+        ...prev,
+        ...fresh,
+        licenses:
+          Array.isArray(fresh.licenses) && fresh.licenses.length > 0
+            ? fresh.licenses
+            : prev.licenses,
+      };
+    });
 
     // 1. Render / Update Clusters (backend-clustering-specification)
     liveClusters.forEach((c) => {
@@ -911,7 +1115,8 @@ export default function UsersMap({
       const lng = Number(c.longitude);
       if (isNaN(lat) || isNaN(lng)) return;
 
-      const key = `cluster_${c.cluster_id}`;
+      const clusterKeyStr = String(c.cluster_id);
+      const key = `cluster_${clusterKeyStr}`;
       currentMarkerKeys.add(key);
 
       const clusterIcon = getClusterSvg(
@@ -942,14 +1147,21 @@ export default function UsersMap({
         });
 
         marker.addListener("click", () => {
+          const freshCluster =
+            latestClustersByIdRef.current.get(clusterKeyStr) || c;
           const currentZoom = map.getZoom() || 4;
-          const targetZoom = c.expansion_zoom || Math.min(currentZoom + 2, 18);
+          const targetZoom =
+            freshCluster.expansion_zoom || Math.min(currentZoom + 2, 18);
           if (targetZoom > currentZoom && targetZoom <= 18) {
+            userInteractedRef.current = true;
             map.setZoom(targetZoom);
-            map.panTo({ lat: c.latitude, lng: c.longitude });
+            map.panTo({
+              lat: freshCluster.latitude,
+              lng: freshCluster.longitude,
+            });
           } else {
             // Edge case 1: Multiple users at identical GPS coordinates at max zoom
-            setActiveSelectedCluster(c);
+            setActiveSelectedCluster(freshCluster);
             setActiveSelectedUser(null);
           }
         });
@@ -959,18 +1171,27 @@ export default function UsersMap({
     });
 
     // 2. Render / Update Individual User Points
+    const iconCache: Partial<Record<PresenceKey, any>> = {};
     liveUsers.forEach((u) => {
       const lat = Number(u.latitude);
       const lng = Number(u.longitude);
 
       if (isNaN(lat) || isNaN(lng)) return;
 
-      const key = `point_${u.id}`;
+      const userIdStr = String(u.id);
+      const key = `point_${userIdStr}`;
       currentMarkerKeys.add(key);
+
+      const presence = getPresenceInfo(u);
+      if (!iconCache[presence.key]) {
+        iconCache[presence.key] = buildUserMarkerIcon(presence);
+      }
+      const markerIcon = iconCache[presence.key];
+      const markerTitle = `${u.display_name || u.email} (${presence.label})`;
 
       const existingMarker = markersMapRef.current.get(key);
       if (existingMarker) {
-        // Update position in-place if changed
+        // Update position, icon, and title in-place if changed
         const currentPos = existingMarker.getPosition();
         if (
           !currentPos ||
@@ -979,22 +1200,30 @@ export default function UsersMap({
         ) {
           existingMarker.setPosition({ lat, lng });
         }
+        existingMarker.setIcon(markerIcon);
+        existingMarker.setTitle(markerTitle);
       } else {
         // Create new marker without DROP animation (avoids bouncing twice)
         const marker = new window.google.maps.Marker({
           position: { lat, lng },
           map,
-          icon: greenBubbleIcon,
-          title: u.display_name || u.email,
+          icon: markerIcon,
+          title: markerTitle,
           zIndex: 200,
         });
 
         marker.addListener("click", () => {
+          const freshUser = latestLiveUsersByIdRef.current.get(userIdStr) || u;
+          const freshLat = Number(freshUser.latitude);
+          const freshLng = Number(freshUser.longitude);
+          userInteractedRef.current = true;
           setActiveSelectedCluster(null);
-          setActiveSelectedUser(u);
-          onSelectUser(u);
-          map.panTo({ lat, lng });
-          if (map.getZoom() < 10) map.setZoom(10);
+          setActiveSelectedUser(freshUser);
+          onSelectUser(freshUser);
+          if (Number.isFinite(freshLat) && Number.isFinite(freshLng)) {
+            map.panTo({ lat: freshLat, lng: freshLng });
+          }
+          if ((map.getZoom() || 0) < 10) map.setZoom(10);
         });
 
         markersMapRef.current.set(key, marker);
@@ -1015,18 +1244,24 @@ export default function UsersMap({
     if (!selectedUser || !mapInstanceRef.current || !window.google?.maps)
       return;
 
-    const coords = resolveCoordinates(selectedUser, true) || [
+    const liveMatch = latestLiveUsersByIdRef.current.get(
+      String(selectedUser.id),
+    );
+    const mergedUser = liveMatch ? { ...selectedUser, ...liveMatch } : selectedUser;
+
+    const coords = resolveCoordinates(mergedUser, true) || [
       39.8283, -98.5795,
     ];
     const [lat, lng] = coords;
     const map = mapInstanceRef.current;
 
+    userInteractedRef.current = true;
     map.panTo({ lat, lng });
     map.setZoom(12);
 
     // Sync selected user state for info card
     setActiveSelectedUser({
-      ...selectedUser,
+      ...mergedUser,
       latitude: lat,
       longitude: lng,
     });
@@ -1043,25 +1278,27 @@ export default function UsersMap({
 
   // Center all plotted markers (both clusters and individual points)
   const handleCenterAll = () => {
-    if (
-      !mapInstanceRef.current ||
-      (liveUsers.length === 0 && liveClusters.length === 0) ||
-      !window.google?.maps
-    )
+    if (!mapInstanceRef.current || !window.google?.maps) return;
+    if (liveUsers.length === 0 && liveClusters.length === 0) {
+      mapInstanceRef.current.panTo({ lat: 20, lng: 0 });
+      mapInstanceRef.current.setZoom(2);
       return;
+    }
 
-    const bounds = new window.google.maps.LatLngBounds();
-    liveClusters.forEach((c) => {
-      bounds.extend({ lat: Number(c.latitude), lng: Number(c.longitude) });
-    });
-    liveUsers.forEach((u) => {
-      bounds.extend({ lat: Number(u.latitude), lng: Number(u.longitude) });
-    });
-
-    mapInstanceRef.current.fitBounds(bounds, 30);
+    userInteractedRef.current = true;
+    fitMapToLiveItems(mapInstanceRef.current, liveClusters, liveUsers);
     setActiveSelectedUser(null);
     setActiveSelectedCluster(null);
     onSelectUser(null);
+  };
+
+  const handleManualRefresh = () => {
+    if (!mapInstanceRef.current) return;
+    const bounds = mapInstanceRef.current.getBounds();
+    const zoom = mapInstanceRef.current.getZoom() || 2;
+    if (!bounds) return;
+    setManualRefreshing(true);
+    fetchMapUsersForBounds(bounds, zoom, { silent: false });
   };
 
   // State selection in map header: uses zoomToState
@@ -1684,12 +1921,19 @@ export default function UsersMap({
               )}
             </h3>
             <p className="text-[11px] text-[#7D848D]">
-              Real-time online locations fetched dynamically by view bounds
+              Real-time online locations auto-synced every 10s
+              {lastUpdatedAt
+                ? ` • Updated ${lastUpdatedAt.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}`
+                : ""}
             </p>
           </div>
         </div>
 
-        {/* Map Tool Actions: State Jump Dropdown, Center All, Expand/Collapse */}
+        {/* Map Tool Actions: State Jump Dropdown, Refresh, Center All, Expand/Collapse */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Map State Selector */}
           <div className="flex items-center gap-1">
@@ -1715,6 +1959,21 @@ export default function UsersMap({
               })}
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={loadingPins || manualRefreshing}
+            className="px-2.5 py-1.5 rounded-[8px] border border-[#e4e4df] bg-white hover:bg-[#f7f7f2] text-xs font-medium text-[#4a4a4a] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            title="Refresh live user locations now"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                manualRefreshing || loadingPins ? "animate-spin text-emerald-600" : ""
+              }`}
+            />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
 
           <button
             type="button"
@@ -1824,10 +2083,19 @@ export default function UsersMap({
 
             {/* Badges: Status & License Tier */}
             <div className="flex items-center gap-2 pt-2.5">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Online
-              </span>
+              {(() => {
+                const presence = getPresenceInfo(activeSelectedUser);
+                return (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border ${presence.badgeClass}`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${presence.dotClass}`}
+                    />
+                    {presence.label}
+                  </span>
+                );
+              })()}
 
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-[#eaf1fa] text-[#3b6bbf] border border-[#cfdcef] capitalize">
                 <ShieldCheck className="w-3 h-3 text-[#3b6bbf]" />
