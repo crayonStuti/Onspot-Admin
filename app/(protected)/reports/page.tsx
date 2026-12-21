@@ -1193,7 +1193,14 @@ export default function ReportsPage() {
                             <div className="flex flex-col">
                               <span>
                                 {u.joined_date
-                                  ? new Date(u.joined_date).toLocaleDateString()
+                                  ? new Date(u.joined_date).toLocaleDateString(
+                                      "en-US",
+                                      {
+                                        month: "2-digit",
+                                        day: "2-digit",
+                                        year: "numeric",
+                                      },
+                                    )
                                   : "—"}
                               </span>
                               {u.last_activity_at && (
@@ -1201,7 +1208,11 @@ export default function ReportsPage() {
                                   Active:{" "}
                                   {new Date(
                                     u.last_activity_at,
-                                  ).toLocaleDateString()}
+                                  ).toLocaleDateString("en-US", {
+                                    month: "2-digit",
+                                    day: "2-digit",
+                                    year: "numeric",
+                                  })}
                                 </span>
                               )}
                             </div>
@@ -1225,7 +1236,7 @@ export default function ReportsPage() {
                     <th className="py-3.5 px-4">Billing Cycle</th>
                     <th className="py-3.5 px-4">Pricing</th>
                     <th className="py-3.5 px-4">Status</th>
-                    {/* <th className="py-3.5 px-4">Valid Period</th> */}
+                    <th className="py-3.5 px-4">Date</th>
                     <th className="py-3.5 px-4 sm:px-6">Trial Status</th>
                   </tr>
                 </thead>
@@ -1289,22 +1300,19 @@ export default function ReportsPage() {
                           <td className="py-3.5 px-4">
                             {renderStatusBadge(m.status)}
                           </td>
-                          {/* <td className="py-3.5 px-4">
-                            <div className="flex flex-col text-[12px]">
-                              <span>
-                                Start:{" "}
-                                {m.start_date
-                                  ? new Date(m.start_date).toLocaleDateString()
-                                  : "—"}
-                              </span>
-                              <span className="text-[#888]">
-                                End:{" "}
-                                {m.end_date
-                                  ? new Date(m.end_date).toLocaleDateString()
-                                  : "Ongoing"}
-                              </span>
-                            </div>
-                          </td> */}
+                          <td className="py-3.5 px-4">
+                            <span className="text-[12px] text-[#666] whitespace-nowrap">
+                              {m.start_date || m.created_at
+                                ? new Date(
+                                    m.start_date || m.created_at,
+                                  ).toLocaleDateString("en-US", {
+                                    month: "2-digit",
+                                    day: "2-digit",
+                                    year: "numeric",
+                                  })
+                                : "—"}
+                            </span>
+                          </td>
                           <td className="py-3.5 px-4 sm:px-6">
                             {m.trial_start_date ? (
                               m.is_trial_expired ? (
@@ -1316,7 +1324,11 @@ export default function ReportsPage() {
                                   Trial Active (ends{" "}
                                   {new Date(
                                     m.trial_end_date!,
-                                  ).toLocaleDateString()}
+                                  ).toLocaleDateString("en-US", {
+                                    month: "2-digit",
+                                    day: "2-digit",
+                                    year: "numeric",
+                                  })}
                                   )
                                 </span>
                               )
@@ -1412,13 +1424,27 @@ export default function ReportsPage() {
                               <span className="font-medium text-[#222]">
                                 Expires:{" "}
                                 {l.expiry_date
-                                  ? new Date(l.expiry_date).toLocaleDateString()
+                                  ? new Date(l.expiry_date).toLocaleDateString(
+                                      "en-US",
+                                      {
+                                        month: "2-digit",
+                                        day: "2-digit",
+                                        year: "numeric",
+                                      },
+                                    )
                                   : "—"}
                               </span>
                               {l.valid_from && (
                                 <span className="text-[#888]">
                                   From:{" "}
-                                  {new Date(l.valid_from).toLocaleDateString()}
+                                  {new Date(l.valid_from).toLocaleDateString(
+                                    "en-US",
+                                    {
+                                      month: "2-digit",
+                                      day: "2-digit",
+                                      year: "numeric",
+                                    },
+                                  )}
                                 </span>
                               )}
                             </div>
@@ -1426,7 +1452,14 @@ export default function ReportsPage() {
                           <td className="py-3.5 px-4 sm:px-6">
                             <span className="text-[12px] text-[#666]">
                               {l.upload_date
-                                ? new Date(l.upload_date).toLocaleDateString()
+                                ? new Date(l.upload_date).toLocaleDateString(
+                                    "en-US",
+                                    {
+                                      month: "2-digit",
+                                      day: "2-digit",
+                                      year: "numeric",
+                                    },
+                                  )
                                 : "—"}
                             </span>
                           </td>
@@ -1540,7 +1573,14 @@ export default function ReportsPage() {
                           <td className="py-3.5 px-4 sm:px-6">
                             <span className="text-[12px] text-[#666]">
                               {s.created_at
-                                ? new Date(s.created_at).toLocaleDateString()
+                                ? new Date(s.created_at).toLocaleDateString(
+                                    "en-US",
+                                    {
+                                      month: "2-digit",
+                                      day: "2-digit",
+                                      year: "numeric",
+                                    },
+                                  )
                                 : "—"}
                             </span>
                           </td>

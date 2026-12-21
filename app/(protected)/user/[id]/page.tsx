@@ -1029,7 +1029,14 @@ export default function UserDetailPage() {
                         <div className="flex justify-between">
                           <span className="text-gray-400">Issued On:</span>
                           <span className="text-gray-700">
-                            {new Date(lic.valid_from).toLocaleDateString()}
+                            {new Date(lic.valid_from).toLocaleDateString(
+                              "en-US",
+                              {
+                                month: "2-digit",
+                                day: "2-digit",
+                                year: "numeric",
+                              },
+                            )}
                           </span>
                         </div>
                       )}
@@ -1041,7 +1048,11 @@ export default function UserDetailPage() {
                           }`}
                         >
                           {validTo !== "Unlimited"
-                            ? new Date(validTo).toLocaleDateString()
+                            ? new Date(validTo).toLocaleDateString("en-US", {
+                                month: "2-digit",
+                                day: "2-digit",
+                                year: "numeric",
+                              })
                             : "Unlimited"}
                         </span>
                       </div>
@@ -1152,7 +1163,11 @@ export default function UserDetailPage() {
                     </span>
                     {pin.created_at && (
                       <span className="text-[10px] text-gray-400">
-                        {new Date(pin.created_at).toLocaleDateString()}
+                        {new Date(pin.created_at).toLocaleDateString("en-US", {
+                          month: "2-digit",
+                          day: "2-digit",
+                          year: "numeric",
+                        })}
                       </span>
                     )}
                   </div>
@@ -1223,7 +1238,12 @@ export default function UserDetailPage() {
                   )}
                   {bm.created_at && (
                     <span className="block text-[10px] text-gray-400">
-                      Saved: {new Date(bm.created_at).toLocaleDateString()}
+                      Saved:{" "}
+                      {new Date(bm.created_at).toLocaleDateString("en-US", {
+                        month: "2-digit",
+                        day: "2-digit",
+                        year: "numeric",
+                      })}
                     </span>
                   )}
                 </div>

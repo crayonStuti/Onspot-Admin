@@ -247,9 +247,9 @@ export default function DashboardUsersTable() {
                 const isActive =
                   user.status !== "inactive" && user.status !== "suspended";
                 const joinDate = user.created_at
-                  ? new Date(user.created_at).toLocaleDateString("en-GB", {
-                      day: "2-digit",
+                  ? new Date(user.created_at).toLocaleDateString("en-US", {
                       month: "2-digit",
+                      day: "2-digit",
                       year: "numeric",
                     })
                   : "—";

@@ -227,9 +227,9 @@ export default function LicenseTypesPage() {
     if (!iso) return "—";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return "—";
-    return d.toLocaleDateString("en-GB", {
-      day: "2-digit",
+    return d.toLocaleDateString("en-US", {
       month: "2-digit",
+      day: "2-digit",
       year: "numeric",
     });
   };

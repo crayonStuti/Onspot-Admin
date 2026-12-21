@@ -500,7 +500,14 @@ export default function StatesPage() {
                   </span>
                   <span className="font-semibold text-gray-800">
                     {selectedState.created_at
-                      ? new Date(selectedState.created_at).toLocaleDateString()
+                      ? new Date(selectedState.created_at).toLocaleDateString(
+                          "en-US",
+                          {
+                            month: "2-digit",
+                            day: "2-digit",
+                            year: "numeric",
+                          },
+                        )
                       : "—"}
                   </span>
                 </div>
@@ -510,7 +517,14 @@ export default function StatesPage() {
                   </span>
                   <span className="font-semibold text-gray-800">
                     {selectedState.updated_at
-                      ? new Date(selectedState.updated_at).toLocaleDateString()
+                      ? new Date(selectedState.updated_at).toLocaleDateString(
+                          "en-US",
+                          {
+                            month: "2-digit",
+                            day: "2-digit",
+                            year: "numeric",
+                          },
+                        )
                       : "—"}
                   </span>
                 </div>

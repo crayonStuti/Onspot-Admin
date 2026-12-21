@@ -708,16 +708,16 @@ export default function LicensesPage() {
                   const stateLabel =
                     item.state?.state_name || item.state?.state_code || "—";
                   const uploadFormatted = item.created_at
-                    ? new Date(item.created_at).toLocaleDateString("en-GB", {
-                        day: "2-digit",
+                    ? new Date(item.created_at).toLocaleDateString("en-US", {
                         month: "2-digit",
+                        day: "2-digit",
                         year: "numeric",
                       })
                     : "—";
                   const expiryFormatted = item.valid_to
-                    ? new Date(item.valid_to).toLocaleDateString("en-GB", {
-                        day: "2-digit",
+                    ? new Date(item.valid_to).toLocaleDateString("en-US", {
                         month: "2-digit",
+                        day: "2-digit",
                         year: "numeric",
                       })
                     : "—";
@@ -1037,9 +1037,14 @@ export default function LicensesPage() {
                   <span className="text-gray-400 block mb-1">Valid From</span>
                   <span className="font-semibold text-gray-800 text-[13px]">
                     {selectedLicense.valid_from
-                      ? new Date(
-                          selectedLicense.valid_from,
-                        ).toLocaleDateString()
+                      ? new Date(selectedLicense.valid_from).toLocaleDateString(
+                          "en-US",
+                          {
+                            month: "2-digit",
+                            day: "2-digit",
+                            year: "numeric",
+                          },
+                        )
                       : "—"}
                   </span>
                 </div>
@@ -1049,7 +1054,14 @@ export default function LicensesPage() {
                   </span>
                   <span className="font-semibold text-gray-800 text-[13px]">
                     {selectedLicense.valid_to
-                      ? new Date(selectedLicense.valid_to).toLocaleDateString()
+                      ? new Date(selectedLicense.valid_to).toLocaleDateString(
+                          "en-US",
+                          {
+                            month: "2-digit",
+                            day: "2-digit",
+                            year: "numeric",
+                          },
+                        )
                       : "—"}
                   </span>
                 </div>
@@ -1057,9 +1069,14 @@ export default function LicensesPage() {
                   <span className="text-gray-400 block mb-1">Uploaded On</span>
                   <span className="font-semibold text-gray-800 text-[13px]">
                     {selectedLicense.created_at
-                      ? new Date(
-                          selectedLicense.created_at,
-                        ).toLocaleDateString()
+                      ? new Date(selectedLicense.created_at).toLocaleDateString(
+                          "en-US",
+                          {
+                            month: "2-digit",
+                            day: "2-digit",
+                            year: "numeric",
+                          },
+                        )
                       : "—"}
                   </span>
                 </div>

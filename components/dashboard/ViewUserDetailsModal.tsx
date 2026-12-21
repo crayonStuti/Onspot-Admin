@@ -233,10 +233,10 @@ export default function ViewUserDetailsModal({
                 <span className="font-semibold text-gray-800">
                   {userDetails.created_at
                     ? new Date(userDetails.created_at).toLocaleDateString(
-                        "en-GB",
+                        "en-US",
                         {
+                          month: "2-digit",
                           day: "2-digit",
-                          month: "short",
                           year: "numeric",
                         },
                       )
@@ -297,7 +297,11 @@ export default function ViewUserDetailsModal({
                               {lic.expiration_date
                                 ? new Date(
                                     lic.expiration_date,
-                                  ).toLocaleDateString("en-GB")
+                                  ).toLocaleDateString("en-US", {
+                                    month: "2-digit",
+                                    day: "2-digit",
+                                    year: "numeric",
+                                  })
                                 : "—"}
                             </span>
                           </div>
@@ -387,7 +391,14 @@ export default function ViewUserDetailsModal({
                       </div>
                       <span className="text-[11px] text-gray-400 whitespace-nowrap ml-2">
                         {pin.created_at
-                          ? new Date(pin.created_at).toLocaleDateString("en-GB")
+                          ? new Date(pin.created_at).toLocaleDateString(
+                              "en-US",
+                              {
+                                month: "2-digit",
+                                day: "2-digit",
+                                year: "numeric",
+                              },
+                            )
                           : ""}
                       </span>
                     </div>

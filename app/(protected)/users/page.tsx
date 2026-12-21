@@ -725,10 +725,10 @@ export default function UsersPage() {
                         user.status !== "suspended";
                       const joinDate = user.created_at
                         ? new Date(user.created_at).toLocaleDateString(
-                            "en-GB",
+                            "en-US",
                             {
-                              day: "2-digit",
                               month: "2-digit",
+                              day: "2-digit",
                               year: "numeric",
                             },
                           )

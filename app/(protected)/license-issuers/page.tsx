@@ -380,16 +380,16 @@ export default function LicenseIssuersPage() {
                 issuers.map((issuer, idx) => {
                   const itemIndex = (page - 1) * limit + idx + 1;
                   const createdDate = issuer.created_at
-                    ? new Date(issuer.created_at).toLocaleDateString("en-GB", {
-                        day: "2-digit",
+                    ? new Date(issuer.created_at).toLocaleDateString("en-US", {
                         month: "2-digit",
+                        day: "2-digit",
                         year: "numeric",
                       })
                     : "—";
                   const updatedDate = issuer.updated_at
-                    ? new Date(issuer.updated_at).toLocaleDateString("en-GB", {
-                        day: "2-digit",
+                    ? new Date(issuer.updated_at).toLocaleDateString("en-US", {
                         month: "2-digit",
+                        day: "2-digit",
                         year: "numeric",
                       })
                     : "—";

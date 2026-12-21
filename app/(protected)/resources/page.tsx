@@ -971,9 +971,9 @@ export default function ResourcesPage() {
                         item.updated_at || item.created_at
                           ? new Date(
                               item.updated_at || item.created_at!,
-                            ).toLocaleDateString("en-GB", {
-                              day: "2-digit",
+                            ).toLocaleDateString("en-US", {
                               month: "2-digit",
+                              day: "2-digit",
                               year: "numeric",
                             })
                           : "03/04/2028";
@@ -1014,7 +1014,7 @@ export default function ResourcesPage() {
                               : "PDF"}
                           </td>
 
-                          {/* Last Updated (DD/MM/YYYY) */}
+                          {/* Last Updated (MM/DD/YYYY) */}
                           <td className="py-3 px-2 text-[#7a7a7a] align-middle whitespace-nowrap">
                             {updatedDate}
                           </td>
