@@ -676,7 +676,7 @@ function MembershipConversionCard({
           endDate={endDate}
           onChange={onDateRangeChange}
           disabled={loading}
-          placeholder="All Time"
+          placeholder="Select Date Range"
           title="Filter membership conversion by date range"
           align="right"
           className="w-[215px]"

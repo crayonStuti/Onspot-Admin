@@ -533,7 +533,7 @@ export default function NotificationsPage() {
             setEndDate(nextEnd);
             setPage(1);
           }}
-          placeholder="All Dates"
+          placeholder="Select Date Range"
           title="Filter by notification date range"
           className="w-full sm:w-[230px]"
           triggerClassName="h-10"

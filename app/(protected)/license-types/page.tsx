@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Search,
   Plus,
@@ -25,6 +25,7 @@ import {
   LicenseTypeCategoryItem,
 } from "@/lib/api";
 import { LicenseTypeFormDialog } from "./license-type-form-dialog";
+import Pagination from "@/components/admin/Pagination";
 
 type DeleteTarget =
   | { kind: "type"; item: AdminLicenseTypeItem }
@@ -40,6 +41,10 @@ export default function LicenseTypesPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState(1);
+  const limit = 10;
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
 
   // Unified License Type + Categories Form Dialog
   const [formDialogOpen, setFormDialogOpen] = useState(false);
@@ -60,6 +65,8 @@ export default function LicenseTypesPage() {
 
       try {
         const res = await getAdminLicenseTypes({
+          page,
+          limit,
           search: searchQuery.trim() || undefined,
         });
         const rawList = Array.isArray(res?.data)
@@ -72,16 +79,26 @@ export default function LicenseTypesPage() {
           categories: Array.isArray(item?.categories) ? item.categories : [],
         }));
         setLicenseTypes(normalized);
+
+        if (res?.pagination) {
+          setTotalPages(res.pagination.totalPages || 1);
+          setTotalItems(res.pagination.totalItems ?? normalized.length);
+        } else {
+          setTotalPages(1);
+          setTotalItems(normalized.length);
+        }
       } catch (err: any) {
         console.error("Fetch license types error:", err);
         toast.error(err?.message || "Failed to load license types");
         setLicenseTypes([]);
+        setTotalPages(1);
+        setTotalItems(0);
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [searchQuery],
+    [page, limit, searchQuery],
   );
 
   useEffect(() => {
@@ -131,21 +148,6 @@ export default function LicenseTypesPage() {
 
   // Backend handles ?search= filtering via /admin/license-types?search=...
   const filteredTypes = licenseTypes;
-
-  const totalCategories = useMemo(
-    () =>
-      licenseTypes.reduce(
-        (sum, lt) => sum + (lt.categories ? lt.categories.length : 0),
-        0,
-      ),
-    [licenseTypes],
-  );
-
-  const typesWithCategoriesCount = useMemo(
-    () =>
-      licenseTypes.filter((lt) => (lt.categories || []).length > 0).length,
-    [licenseTypes],
-  );
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -236,51 +238,6 @@ export default function LicenseTypesPage() {
 
   return (
     <div className="space-y-6">
-      {/* ===================== SUMMARY STATS ===================== */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-[14px] p-[18px_20px] shadow-[0_6px_20px_rgba(60,60,60,0.08),0_2px_6px_rgba(60,60,60,0.04)] border border-[#ececec] flex items-center justify-between">
-          <div>
-            <span className="text-[#7D848D] text-[12.5px] font-medium block mb-1">
-              Total License Types
-            </span>
-            <span className="text-[24px] font-bold text-[#1f1f1f]">
-              {loading ? "—" : licenseTypes.length}
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[#f5efdc] text-[#2d4a23] flex items-center justify-center shrink-0">
-            <Tag className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-[14px] p-[18px_20px] shadow-[0_6px_20px_rgba(60,60,60,0.08),0_2px_6px_rgba(60,60,60,0.04)] border border-[#ececec] flex items-center justify-between">
-          <div>
-            <span className="text-[#7D848D] text-[12.5px] font-medium block mb-1">
-              Total Categories
-            </span>
-            <span className="text-[24px] font-bold text-[#1f1f1f]">
-              {loading ? "—" : totalCategories}
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[#eef1ea] text-[#2d4a23] flex items-center justify-center shrink-0">
-            <Layers className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-[14px] p-[18px_20px] shadow-[0_6px_20px_rgba(60,60,60,0.08),0_2px_6px_rgba(60,60,60,0.04)] border border-[#ececec] flex items-center justify-between">
-          <div>
-            <span className="text-[#7D848D] text-[12.5px] font-medium block mb-1">
-              Types With Categories
-            </span>
-            <span className="text-[24px] font-bold text-[#1f1f1f]">
-              {loading ? "—" : typesWithCategoriesCount}
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[#eef1ea] text-[#2d4a23] flex items-center justify-center shrink-0">
-            <FolderTree className="w-5 h-5" />
-          </div>
-        </div>
-      </section>
-
       {/* ===================== FILTER & ACTION BAR ===================== */}
       <section className="bg-white rounded-[14px] p-4 sm:p-5 border border-[#ececec] shadow-[0_6px_20px_rgba(60,60,60,0.10),0_2px_6px_rgba(60,60,60,0.06)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
@@ -288,14 +245,20 @@ export default function LicenseTypesPage() {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search license types or categories..."
               className="w-full h-[38px] pl-3.5 pr-9 border border-[#e4e4df] bg-white rounded-[6px] text-[#444] text-[13px] placeholder-gray-400 focus:outline-none focus:border-[#2d4a23]"
             />
             {searchQuery ? (
               <button
                 type="button"
-                onClick={() => setSearchQuery("")}
+                onClick={() => {
+                  setSearchQuery("");
+                  setPage(1);
+                }}
                 aria-label="Clear search"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
               >
@@ -419,7 +382,7 @@ export default function LicenseTypesPage() {
                       <tr className="hover:bg-[#fbfbf8] transition-colors">
                         {/* Index */}
                         <td className="py-3.5 px-3 text-[#7D848D] align-middle font-mono text-xs">
-                          {idx + 1}
+                          {(page - 1) * limit + idx + 1}
                         </td>
 
                         {/* Name + Expand Toggle */}
@@ -635,6 +598,17 @@ export default function LicenseTypesPage() {
           </table>
         </div>
       </section>
+
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        totalItems={totalItems || licenseTypes.length}
+        pageSize={limit}
+        itemCountOnPage={licenseTypes.length}
+        itemLabel="license types"
+        onPageChange={(newPage) => setPage(newPage)}
+        loading={loading}
+      />
 
       {/* ===================== UNIFIED LICENSE TYPE & CATEGORIES DIALOG ===================== */}
       <LicenseTypeFormDialog

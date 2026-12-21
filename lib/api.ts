@@ -1301,11 +1301,25 @@ export interface AdminLicenseTypeItem {
 
 export async function getAdminLicenseTypes(params?: {
   search?: string;
+  page?: number;
+  limit?: number;
 }): Promise<{
   data: AdminLicenseTypeItem[];
+  pagination?: {
+    currentPage: number;
+    totalPages: number;
+    totalItems: number;
+    itemsPerPage: number;
+  };
   message?: string;
 }> {
   const query = new URLSearchParams();
+  if (params?.page !== undefined && params.page !== null) {
+    query.append("page", String(params.page));
+  }
+  if (params?.limit !== undefined && params.limit !== null) {
+    query.append("limit", String(params.limit));
+  }
   if (params?.search && params.search.trim()) {
     query.append("search", params.search.trim());
   }

@@ -842,7 +842,7 @@ export default function RevenuePage() {
           endDate={endDate}
           onChange={handleDateRangeChange}
           disabled={loading && !refreshing}
-          placeholder="All Periods"
+          placeholder="Select Date Range"
           title="Filter revenue by date range"
           className="min-w-[230px]"
         />

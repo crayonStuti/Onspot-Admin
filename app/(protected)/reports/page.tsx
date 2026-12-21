@@ -814,7 +814,7 @@ export default function ReportsPage() {
                 setEndDate(nextEnd);
                 setPage(1);
               }}
-              placeholder="All Time (Default)"
+              placeholder="Select Date Range"
               title="Filter report by date range"
               className="w-full"
               triggerClassName="shadow-none"
