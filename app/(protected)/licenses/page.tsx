@@ -14,14 +14,17 @@ import {
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
 import TableActionMenu from "@/components/admin/TableActionMenu";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import ExportButton, {
   formatExportDate,
 } from "@/components/admin/ExportButton";
 import {
   getAdminLicenses,
+  getAdminLicenseTypes,
   getStates,
   AdminLicenseItem,
   AdminLicensesData,
+  AdminLicenseTypeItem,
   API_URL,
 } from "@/lib/api";
 
@@ -35,6 +38,7 @@ export default function LicensesPage() {
   const [states, setStates] = useState<
     { state_id: string; state_name: string; state_code: string }[]
   >([]);
+  const [licenseTypes, setLicenseTypes] = useState<AdminLicenseTypeItem[]>([]);
 
   // Filter States
   const [page, setPage] = useState(1);
@@ -43,8 +47,10 @@ export default function LicensesPage() {
   const [totalItems, setTotalItems] = useState(0);
 
   const [stateId, setStateId] = useState("");
-  const [licenseType, setLicenseType] = useState("");
-  const [uploadDate, setUploadDate] = useState("all");
+  const [licenseTypeId, setLicenseTypeId] = useState("");
+  const [licenseCategoryId, setLicenseCategoryId] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Selection
@@ -75,7 +81,7 @@ export default function LicensesPage() {
     );
   };
 
-  // Fetch States list for dropdown
+  // Fetch States & License Types lists for filter dropdowns
   useEffect(() => {
     let isMounted = true;
     getStates(1, 100)
@@ -89,10 +95,81 @@ export default function LicensesPage() {
       .catch((err) => {
         console.warn("Failed to fetch states for filter:", err);
       });
+
+    getAdminLicenseTypes()
+      .then((res) => {
+        if (!isMounted) return;
+        const list: AdminLicenseTypeItem[] = Array.isArray(res?.data)
+          ? res.data
+          : [];
+        setLicenseTypes(
+          list.map((item) => ({
+            ...item,
+            categories: Array.isArray(item?.categories) ? item.categories : [],
+          })),
+        );
+      })
+      .catch((err) => {
+        console.warn("Failed to fetch license types for filter:", err);
+      });
+
     return () => {
       isMounted = false;
     };
   }, []);
+
+  const selectedLicenseTypeObj = licenseTypes.find(
+    (lt) => lt.id === licenseTypeId,
+  );
+  const categoryOptions = selectedLicenseTypeObj?.categories || [];
+
+  const getLicenseTypeName = useCallback(
+    (item: AdminLicenseItem): string => {
+      const raw = item.license_type as unknown;
+      if (typeof raw === "string" && raw.trim()) return raw.trim();
+      if (raw && typeof raw === "object" && "name" in raw) {
+        const objName = String((raw as { name?: unknown }).name || "").trim();
+        if (objName) return objName;
+      }
+      if (item.license_type_name?.trim()) return item.license_type_name.trim();
+      if (item.license_type_id) {
+        const matched = licenseTypes.find(
+          (lt) => lt.id === item.license_type_id,
+        );
+        if (matched?.name) return matched.name;
+      }
+      return "General";
+    },
+    [licenseTypes],
+  );
+
+  const getLicenseCategoryName = useCallback(
+    (item: AdminLicenseItem): string => {
+      const candidates = [item.license_category, item.category];
+      for (const cand of candidates) {
+        if (typeof cand === "string" && cand.trim()) return cand.trim();
+        if (cand && typeof cand === "object" && "name" in cand) {
+          const objName = String(
+            (cand as { name?: unknown }).name || "",
+          ).trim();
+          if (objName) return objName;
+        }
+      }
+      if (item.license_category_name?.trim()) {
+        return item.license_category_name.trim();
+      }
+      if (item.license_category_id) {
+        for (const lt of licenseTypes) {
+          const found = (lt.categories || []).find(
+            (cat) => cat.id === item.license_category_id,
+          );
+          if (found?.name) return found.name;
+        }
+      }
+      return "";
+    },
+    [licenseTypes],
+  );
 
   // Fetch Licenses strictly from API side
   const fetchLicenses = useCallback(async () => {
@@ -102,8 +179,10 @@ export default function LicensesPage() {
         page,
         limit,
         state_id: stateId || undefined,
-        license_type: licenseType || undefined,
-        upload_date: uploadDate || undefined,
+        license_type_id: licenseTypeId || undefined,
+        license_category_id: licenseCategoryId || undefined,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
         search: searchQuery.trim() || undefined,
       });
 
@@ -133,15 +212,32 @@ export default function LicensesPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, stateId, licenseType, uploadDate, searchQuery]);
+  }, [
+    page,
+    limit,
+    stateId,
+    licenseTypeId,
+    licenseCategoryId,
+    startDate,
+    endDate,
+    searchQuery,
+  ]);
 
   // Ingest URL search parameter or filter event
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const searchParam = params.get("search");
+      const typeIdParam = params.get("license_type_id");
+      const categoryIdParam = params.get("license_category_id");
       if (searchParam) {
         setSearchQuery(searchParam);
+      }
+      if (typeIdParam) {
+        setLicenseTypeId(typeIdParam);
+      }
+      if (categoryIdParam) {
+        setLicenseCategoryId(categoryIdParam);
       }
     }
     const handleFilter = (e: any) => {
@@ -165,8 +261,10 @@ export default function LicensesPage() {
   // Reset Filters
   const handleResetFilters = () => {
     setStateId("");
-    setLicenseType("");
-    setUploadDate("all");
+    setLicenseTypeId("");
+    setLicenseCategoryId("");
+    setStartDate("");
+    setEndDate("");
     setSearchQuery("");
     setPage(1);
   };
@@ -194,8 +292,10 @@ export default function LicensesPage() {
       page: undefined,
       limit: undefined,
       state_id: stateId || undefined,
-      license_type: licenseType || undefined,
-      upload_date: uploadDate && uploadDate !== "all" ? uploadDate : undefined,
+      license_type_id: licenseTypeId || undefined,
+      license_category_id: licenseCategoryId || undefined,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
       search: searchQuery.trim() || undefined,
     });
 
@@ -206,13 +306,21 @@ export default function LicensesPage() {
     }
 
     return res.data.licenses;
-  }, [stateId, licenseType, uploadDate, searchQuery]);
+  }, [
+    stateId,
+    licenseTypeId,
+    licenseCategoryId,
+    startDate,
+    endDate,
+    searchQuery,
+  ]);
 
   const getLicenseExportHeadersAndRows = useCallback(
     (data: AdminLicenseItem[]) => {
       const headers = [
         "License Number",
         "Type",
+        "Category",
         "State",
         "User Name",
         "User Email",
@@ -222,7 +330,8 @@ export default function LicensesPage() {
 
       const rows = data.map((item) => [
         item.license_number || "",
-        item.license_type || "",
+        getLicenseTypeName(item),
+        getLicenseCategoryName(item),
         item.state?.state_name || item.state?.state_code || "",
         getUserDisplayName(item.user),
         item.user?.email || "",
@@ -232,7 +341,7 @@ export default function LicensesPage() {
 
       return { headers, rows };
     },
-    [],
+    [getLicenseTypeName, getLicenseCategoryName],
   );
 
   // Stat Card Count calculation
@@ -320,9 +429,10 @@ export default function LicensesPage() {
         {/* License Type select */}
         <select
           id="filter-type"
-          value={licenseType}
+          value={licenseTypeId}
           onChange={(e) => {
-            setLicenseType(e.target.value);
+            setLicenseTypeId(e.target.value);
+            setLicenseCategoryId("");
             setPage(1);
           }}
           className="h-[38px] pl-3.5 pr-9 border border-[#e4e4df] rounded-[8px] bg-white text-[13px] text-[#4a4a4a] hover:border-[#cfcfca] focus:border-[#2D4A23] outline-none transition-colors cursor-pointer min-w-[160px]"
@@ -334,19 +444,23 @@ export default function LicensesPage() {
           }}
         >
           <option value="">All License Types</option>
-          <option value="fishing">Fishing</option>
-          <option value="hunting">Hunting</option>
+          {licenseTypes.map((lt) => (
+            <option key={lt.id} value={lt.id}>
+              {lt.name}
+            </option>
+          ))}
         </select>
 
-        {/* Date select */}
+        {/* License Category select (dependent on selected License Type) */}
         <select
-          id="filter-date"
-          value={uploadDate}
+          id="filter-category"
+          value={licenseCategoryId}
+          disabled={!licenseTypeId || categoryOptions.length === 0}
           onChange={(e) => {
-            setUploadDate(e.target.value);
+            setLicenseCategoryId(e.target.value);
             setPage(1);
           }}
-          className="h-[38px] pl-3.5 pr-9 border border-[#e4e4df] rounded-[8px] bg-white text-[13px] text-[#4a4a4a] hover:border-[#cfcfca] focus:border-[#2D4A23] outline-none transition-colors cursor-pointer min-w-[190px]"
+          className="h-[38px] pl-3.5 pr-9 border border-[#e4e4df] rounded-[8px] bg-white text-[13px] text-[#4a4a4a] hover:border-[#cfcfca] focus:border-[#2D4A23] outline-none transition-colors cursor-pointer min-w-[165px] disabled:bg-[#f7f7f2] disabled:text-gray-400 disabled:cursor-not-allowed"
           style={{
             backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'><polyline points='6 9 12 15 18 9'/></svg>")`,
             backgroundRepeat: "no-repeat",
@@ -354,11 +468,34 @@ export default function LicensesPage() {
             appearance: "none",
           }}
         >
-          <option value="all">All Time</option>
-          <option value="7d">Upload Date: Last 7 Days</option>
-          <option value="30d">Upload Date: Last 30 Days</option>
-          <option value="90d">Upload Date: Last 90 Days</option>
+          <option value="">
+            {!licenseTypeId
+              ? "All Categories"
+              : categoryOptions.length === 0
+                ? "No Categories"
+                : "All Categories"}
+          </option>
+          {categoryOptions.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
         </select>
+
+        {/* Date Range Picker */}
+        <DateRangePicker
+          id="filter-date"
+          startDate={startDate}
+          endDate={endDate}
+          onChange={(nextStart, nextEnd) => {
+            setStartDate(nextStart);
+            setEndDate(nextEnd);
+            setPage(1);
+          }}
+          placeholder="Upload Date: All Time"
+          title="Filter by upload date range"
+          className="w-full sm:w-[230px]"
+        />
 
         {/* Search input with HTML-style magnifying glass */}
         <div className="relative min-w-[220px] max-w-[280px]">
@@ -436,7 +573,12 @@ export default function LicensesPage() {
             }
           />
 
-          {(stateId || licenseType || uploadDate !== "all" || searchQuery) && (
+          {(stateId ||
+            licenseTypeId ||
+            licenseCategoryId ||
+            startDate ||
+            endDate ||
+            searchQuery) && (
             <button
               type="button"
               id="btn-filters"
@@ -580,9 +722,11 @@ export default function LicensesPage() {
                       })
                     : "—";
 
-                  const isFishing = item.license_type
-                    ?.toLowerCase()
-                    .includes("fish");
+                  const typeLabel = getLicenseTypeName(item);
+                  const categoryLabel = getLicenseCategoryName(item);
+                  const normalizedType = typeLabel.toLowerCase();
+                  const isFishing = normalizedType.includes("fish");
+                  const isBoating = normalizedType.includes("boat");
 
                   return (
                     <tr
@@ -633,20 +777,26 @@ export default function LicensesPage() {
                         {item.license_number || "—"}
                       </td>
 
-                      {/* License Type */}
+                      {/* License Type & Category */}
                       <td className="py-3.5 px-2.5 align-middle">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-[5px] text-[12px] font-medium border ${
-                            isFishing
-                              ? "bg-[#eaf1fa] text-[#3b6bbf] border-[#cfdcef]"
-                              : "bg-[#fff4d6] text-[#b58105] border-[#f1dba0]"
-                          }`}
-                        >
-                          {item.license_type
-                            ? item.license_type.charAt(0).toUpperCase() +
-                              item.license_type.slice(1)
-                            : "General"}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-[5px] text-[12px] font-medium border capitalize ${
+                              isFishing
+                                ? "bg-[#eaf1fa] text-[#3b6bbf] border-[#cfdcef]"
+                                : isBoating
+                                  ? "bg-[#eef1ea] text-[#2d4a23] border-[#cfd8c6]"
+                                  : "bg-[#fff4d6] text-[#b58105] border-[#f1dba0]"
+                            }`}
+                          >
+                            {typeLabel}
+                          </span>
+                          {categoryLabel && (
+                            <span className="inline-block px-2 py-0.5 rounded-[5px] text-[11.5px] font-medium bg-[#f7f7f2] text-[#4a4a4a] border border-[#e4e4df]">
+                              {categoryLabel}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* State */}
@@ -796,7 +946,11 @@ export default function LicensesPage() {
                     License #{selectedLicense.license_number || "N/A"}
                   </h3>
                   <p className="text-xs text-gray-500">
-                    {selectedLicense.license_type?.toUpperCase()} LICENSE •{" "}
+                    {getLicenseTypeName(selectedLicense).toUpperCase()}
+                    {getLicenseCategoryName(selectedLicense)
+                      ? ` (${getLicenseCategoryName(selectedLicense)})`
+                      : ""}{" "}
+                    LICENSE •{" "}
                     {selectedLicense.state?.state_name ||
                       selectedLicense.state?.state_code ||
                       "Unknown State"}
@@ -854,7 +1008,13 @@ export default function LicensesPage() {
                 <div className="p-3 bg-gray-50 rounded-lg">
                   <span className="text-gray-400 block mb-1">License Type</span>
                   <span className="font-semibold text-gray-800 capitalize text-[13px]">
-                    {selectedLicense.license_type || "—"}
+                    {getLicenseTypeName(selectedLicense)}
+                  </span>
+                </div>
+                <div className="p-3 bg-gray-50 rounded-lg">
+                  <span className="text-gray-400 block mb-1">Category</span>
+                  <span className="font-semibold text-gray-800 text-[13px]">
+                    {getLicenseCategoryName(selectedLicense) || "—"}
                   </span>
                 </div>
                 <div className="p-3 bg-gray-50 rounded-lg">

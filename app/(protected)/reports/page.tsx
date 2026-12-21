@@ -6,7 +6,6 @@ import {
   Filter,
   RefreshCw,
   Search,
-  Calendar,
   Users,
   CreditCard,
   FileCheck2,
@@ -24,6 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import ExportButton, {
   formatExportDate,
 } from "@/components/admin/ExportButton";
@@ -52,7 +52,6 @@ export default function ReportsPage() {
   const [activeTab, setActiveTab] = useState<TabKey>("users");
 
   // Common filters
-  const [period, setPeriod] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [search, setSearch] = useState<string>("");
@@ -220,14 +219,8 @@ export default function ReportsPage() {
         report_type: activeTab,
       };
 
-      if (period && period !== "all") {
-        p.period = period;
-      }
-
-      if (period === "custom") {
-        if (startDate) p.start_date = startDate;
-        if (endDate) p.end_date = endDate;
-      }
+      if (startDate) p.start_date = startDate;
+      if (endDate) p.end_date = endDate;
 
       if (debouncedSearch.trim()) {
         p.search = debouncedSearch.trim();
@@ -261,7 +254,6 @@ export default function ReportsPage() {
     },
     [
       activeTab,
-      period,
       startDate,
       endDate,
       debouncedSearch,
@@ -331,7 +323,6 @@ export default function ReportsPage() {
 
   // Reset Filters
   const handleResetFilters = () => {
-    setPeriod("all");
     setStartDate("");
     setEndDate("");
     setSearch("");
@@ -810,61 +801,25 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          {/* Timeframe Period */}
+          {/* Date Range Filter */}
           <div className="flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-[#444]">
-              Timeframe
+              Date Range
             </label>
-            <select
-              value={period}
-              onChange={(e) => {
-                setPeriod(e.target.value);
+            <DateRangePicker
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(nextStart, nextEnd) => {
+                setStartDate(nextStart);
+                setEndDate(nextEnd);
                 setPage(1);
               }}
-              className="h-[38px] px-3 text-[13px] bg-white border border-[#e4e4df] rounded-[8px] focus:outline-hidden focus:ring-1 focus:ring-[#1f3d2a] focus:border-[#1f3d2a] transition-colors cursor-pointer"
-            >
-              <option value="all">All Time (Default)</option>
-              <option value="7d">Last 7 Days</option>
-              <option value="15d">Last 15 Days</option>
-              <option value="30d">Last 30 Days</option>
-              <option value="1y">Last 1 Year</option>
-              <option value="custom">Custom Date Range</option>
-            </select>
+              placeholder="All Time (Default)"
+              title="Filter report by date range"
+              className="w-full"
+              triggerClassName="shadow-none"
+            />
           </div>
-
-          {/* Custom Date Range if selected */}
-          {period === "custom" && (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[12px] font-medium text-[#444]">
-                  Start Date
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setPage(1);
-                  }}
-                  className="h-[38px] px-3 text-[13px] bg-white border border-[#e4e4df] rounded-[8px] focus:outline-hidden focus:ring-1 focus:ring-[#1f3d2a] focus:border-[#1f3d2a]"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[12px] font-medium text-[#444]">
-                  End Date
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setPage(1);
-                  }}
-                  className="h-[38px] px-3 text-[13px] bg-white border border-[#e4e4df] rounded-[8px] focus:outline-hidden focus:ring-1 focus:ring-[#1f3d2a] focus:border-[#1f3d2a]"
-                />
-              </div>
-            </>
-          )}
 
           {/* TAB 1: USERS FILTERS */}
           {activeTab === "users" && (

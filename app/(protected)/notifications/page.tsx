@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
 import TableActionMenu from "@/components/admin/TableActionMenu";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import NotificationFormModal from "./components/NotificationFormModal";
 import NotificationDetailsModal from "./components/NotificationDetailsModal";
 import DeleteNotificationModal from "./components/DeleteNotificationModal";
@@ -106,7 +107,8 @@ export default function NotificationsPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [dateFilter, setDateFilter] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Modals
@@ -192,7 +194,8 @@ export default function NotificationsPage() {
           stateFilter
             ? stateFilter
             : undefined,
-        date_range: dateFilter || undefined,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
         search: searchQuery.trim() || undefined,
       });
 
@@ -222,7 +225,8 @@ export default function NotificationsPage() {
     stateFilter,
     channelFilter,
     statusFilter,
-    dateFilter,
+    startDate,
+    endDate,
     searchQuery,
   ]);
 
@@ -242,7 +246,8 @@ export default function NotificationsPage() {
     setStateFilter("");
     setChannelFilter("");
     setStatusFilter("");
-    setDateFilter("");
+    setStartDate("");
+    setEndDate("");
     setSearchQuery("");
     setPage(1);
   };
@@ -519,20 +524,20 @@ export default function NotificationsPage() {
           </select>
         )}
 
-        {/* Filter 5: Date Range */}
-        <select
-          value={dateFilter}
-          onChange={(e) => {
-            setDateFilter(e.target.value);
+        {/* Filter 5: Date Range Picker */}
+        <DateRangePicker
+          startDate={startDate}
+          endDate={endDate}
+          onChange={(nextStart, nextEnd) => {
+            setStartDate(nextStart);
+            setEndDate(nextEnd);
             setPage(1);
           }}
-          className="h-10 px-3 bg-white border border-[#e2e2dc] rounded-[8px] text-[13px] text-[#2c2c2c] focus:outline-none focus:border-[#014421] min-w-[140px]"
-        >
-          <option value="">All Dates</option>
-          <option value="last_7_days">Last 7 Days</option>
-          <option value="last_30_days">Last 30 Days</option>
-          <option value="last_90_days">Last 90 Days</option>
-        </select>
+          placeholder="All Dates"
+          title="Filter by notification date range"
+          className="w-full sm:w-[230px]"
+          triggerClassName="h-10"
+        />
 
         {/* Spacer */}
         <div className="flex-1 min-w-[12px]" />

@@ -27,6 +27,7 @@ import {
   Loader2,
   ExternalLink,
   Building2,
+  Tag,
 } from "lucide-react";
 import {
   adminGlobalSearch,
@@ -304,6 +305,24 @@ const STATIC_ACTIONS: SearchItem[] = [
     ],
   },
   {
+    id: "action-add-license-type",
+    title: "Add New License Type",
+    subtitle: "Create a license type and manage its nested categories",
+    category: "Quick Actions",
+    href: "/license-types?action=create",
+    icon: Tag,
+    badge: "Action",
+    keywords: [
+      "add license type",
+      "create license type",
+      "new license type",
+      "license category",
+      "add category",
+      "boating",
+      "hiking",
+    ],
+  },
+  {
     id: "action-review-reports",
     title: "Review Moderation Reports",
     subtitle:
@@ -426,6 +445,22 @@ const STATIC_PAGES: SearchItem[] = [
     href: "/license-issuers",
     icon: ShieldCheck,
     keywords: ["issuers", "authorities", "regulators", "organizations"],
+  },
+  {
+    id: "page-license-types",
+    title: "License Types Management",
+    subtitle: "License types and their nested categories",
+    category: "Pages",
+    href: "/license-types",
+    icon: Tag,
+    keywords: [
+      "license types",
+      "categories",
+      "boating",
+      "hiking",
+      "hunting",
+      "fishing",
+    ],
   },
   {
     id: "page-states",

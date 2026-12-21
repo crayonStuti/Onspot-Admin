@@ -17,7 +17,6 @@ import {
   Compass,
   Users,
   Filter,
-  Calendar,
   ChevronDown,
   Check,
   ExternalLink,
@@ -26,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import ExportButton, {
   formatExportDate,
 } from "@/components/admin/ExportButton";
@@ -92,10 +92,8 @@ export default function GPSActivityPage() {
   const [selectedTagType, setSelectedTagType] = useState("");
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedVisibility, setSelectedVisibility] = useState("");
-  const [selectedTimeframe, setSelectedTimeframe] = useState("all");
   const [dateRangeStart, setDateRangeStart] = useState("");
   const [dateRangeEnd, setDateRangeEnd] = useState("");
-  const [showDatePicker, setShowDatePicker] = useState(false);
 
   // Dropdown options lists
   const [statesList, setStatesList] = useState<any[]>([]);
@@ -168,26 +166,6 @@ export default function GPSActivityPage() {
   const fetchPinsList = useCallback(async () => {
     setLoading(true);
     try {
-      let activityFilterParam: string | undefined = undefined;
-      if (selectedTimeframe === "7" || selectedTimeframe === "7_days") {
-        activityFilterParam = "7_days";
-      } else if (
-        selectedTimeframe === "30" ||
-        selectedTimeframe === "30_days"
-      ) {
-        activityFilterParam = "30_days";
-      } else if (
-        selectedTimeframe === "90" ||
-        selectedTimeframe === "90_days"
-      ) {
-        activityFilterParam = "90_days";
-      } else if (
-        selectedTimeframe === "365" ||
-        selectedTimeframe === "last_year"
-      ) {
-        activityFilterParam = "last_year";
-      }
-
       const res = await getMapPins({
         page,
         limit,
@@ -206,7 +184,6 @@ export default function GPSActivityPage() {
           selectedUserId && selectedUserId !== "all"
             ? selectedUserId
             : undefined,
-        activity_filter: activityFilterParam,
         start_date: dateRangeStart || undefined,
         end_date: dateRangeEnd || undefined,
       });
@@ -273,7 +250,6 @@ export default function GPSActivityPage() {
     selectedTagType,
     selectedUserId,
     selectedVisibility,
-    selectedTimeframe,
     dateRangeStart,
     dateRangeEnd,
   ]);
@@ -311,7 +287,6 @@ export default function GPSActivityPage() {
     setSelectedTagType("");
     setSelectedUserId("");
     setSelectedVisibility("");
-    setSelectedTimeframe("all");
     setDateRangeStart("");
     setDateRangeEnd("");
     setPage(1);
@@ -366,22 +341,6 @@ export default function GPSActivityPage() {
 
   // Full Dataset Export for GPS Pins
   const fetchAllPinsForExport = useCallback(async (): Promise<MapPinItem[]> => {
-    let activityFilterParam: string | undefined = undefined;
-    if (selectedTimeframe === "custom") {
-      activityFilterParam = "custom";
-    } else if (selectedTimeframe === "7" || selectedTimeframe === "7_days") {
-      activityFilterParam = "7_days";
-    } else if (selectedTimeframe === "30" || selectedTimeframe === "30_days") {
-      activityFilterParam = "30_days";
-    } else if (selectedTimeframe === "90" || selectedTimeframe === "90_days") {
-      activityFilterParam = "90_days";
-    } else if (
-      selectedTimeframe === "365" ||
-      selectedTimeframe === "last_year"
-    ) {
-      activityFilterParam = "last_year";
-    }
-
     const res = await getMapPins({
       page: undefined,
       limit: undefined,
@@ -398,7 +357,6 @@ export default function GPSActivityPage() {
           : undefined,
       user_id:
         selectedUserId && selectedUserId !== "all" ? selectedUserId : undefined,
-      activity_filter: activityFilterParam,
       start_date: dateRangeStart || undefined,
       end_date: dateRangeEnd || undefined,
     });
@@ -416,7 +374,6 @@ export default function GPSActivityPage() {
     selectedVisibility,
     selectedTagType,
     selectedUserId,
-    selectedTimeframe,
     dateRangeStart,
     dateRangeEnd,
   ]);
@@ -637,28 +594,6 @@ export default function GPSActivityPage() {
           className="h-[38px] px-4 border border-[#e4e4df] bg-white hover:bg-[#f7f7f4] rounded-[6px] text-[#444] text-[13px] inline-flex items-center gap-2 font-normal transition-colors cursor-pointer shadow-xs"
           icon={<Download className="w-3.5 h-3.5 text-[#666]" />}
         />
-        <select
-          value={selectedTimeframe}
-          onChange={(e) => {
-            setSelectedTimeframe(e.target.value);
-            setDateRangeStart("");
-            setDateRangeEnd("");
-            setPage(1);
-          }}
-          className="h-[38px] px-3.5 pr-8 border border-[#e4e4df] bg-white rounded-[6px] text-[#444] text-[13px] hover:border-[#cfcfca] focus:border-[#2d4a23] outline-none cursor-pointer shadow-xs transition-colors"
-          style={{
-            backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'><polyline points='6 9 12 15 18 9'/></svg>")`,
-            backgroundRepeat: "no-repeat",
-            backgroundPosition: "right 12px center",
-            appearance: "none",
-          }}
-        >
-          <option value="all">All Time</option>
-          <option value="7_days">Last 7 Days</option>
-          <option value="30_days">Last 30 Days</option>
-          <option value="90_days">Last 90 Days</option>
-          <option value="last_year">Last Year</option>
-        </select>
       </div>
 
       <section
@@ -1015,87 +950,20 @@ export default function GPSActivityPage() {
         </select>
 
         {/* 5. Date Range Field */}
-        <div className="relative h-[38px] w-56 flex-shrink-0">
-          <input
-            type="text"
-            id="filter-range"
-            readOnly
-            onClick={() => setShowDatePicker(!showDatePicker)}
-            value={
-              dateRangeStart && dateRangeEnd
-                ? `${dateRangeStart} - ${dateRangeEnd}`
-                : dateRangeStart
-                  ? `From ${dateRangeStart}`
-                  : "Select Date Range"
-            }
-            placeholder="Date range"
-            className="w-full h-full pl-3.5 pr-8 border border-[#e4e4df] bg-white rounded-[6px] text-[13px] text-[#4a4a4a] hover:border-[#cfcfca] focus:border-[#2d4a23] outline-none cursor-pointer shadow-xs"
-          />
-          <Calendar className="w-3.5 h-3.5 text-[#888] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-
-          {/* Quick Date Range Dropdown Popover */}
-          {showDatePicker && (
-            <div className="absolute top-11 left-0 z-30 bg-white border border-[#ececec] rounded-[10px] p-3 shadow-xl w-64 space-y-2 text-xs animate-in fade-in duration-150">
-              <div className="font-semibold text-gray-700 pb-1 border-b border-gray-100 flex items-center justify-between">
-                <span>Custom Date Filter</span>
-                <button
-                  type="button"
-                  onClick={() => setShowDatePicker(false)}
-                  className="text-gray-400 hover:text-gray-600"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="space-y-1">
-                <label className="text-gray-500 block text-[11px]">
-                  Start Date
-                </label>
-                <input
-                  type="date"
-                  value={dateRangeStart}
-                  onChange={(e) => setDateRangeStart(e.target.value)}
-                  className="w-full h-8 px-2 border border-gray-200 rounded text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-gray-500 block text-[11px]">
-                  End Date
-                </label>
-                <input
-                  type="date"
-                  value={dateRangeEnd}
-                  onChange={(e) => setDateRangeEnd(e.target.value)}
-                  className="w-full h-8 px-2 border border-gray-200 rounded text-xs"
-                />
-              </div>
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDateRangeStart("");
-                    setDateRangeEnd("");
-                    setShowDatePicker(false);
-                    setPage(1);
-                  }}
-                  className="text-gray-500 hover:text-gray-800 text-[11px]"
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDatePicker(false);
-                    setPage(1);
-                    fetchPinsList();
-                  }}
-                  className="px-3 py-1 bg-[#1f3d2a] text-white rounded text-[11px] font-medium"
-                >
-                  Apply
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <DateRangePicker
+          id="filter-range"
+          startDate={dateRangeStart}
+          endDate={dateRangeEnd}
+          onChange={(nextStart, nextEnd) => {
+            setDateRangeStart(nextStart);
+            setDateRangeEnd(nextEnd);
+            setPage(1);
+          }}
+          placeholder="Select Date Range"
+          title="Filter GPS activity by date range"
+          className="w-full sm:w-60 flex-shrink-0"
+          triggerClassName="rounded-[6px] shadow-xs"
+        />
 
         {/* 6. Right Search Field */}
         <div className="relative flex-1 min-w-[180px] max-w-xs sm:ml-auto">

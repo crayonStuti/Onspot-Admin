@@ -1135,6 +1135,8 @@ export interface GetAdminResourcesParams {
   is_published?: string | boolean;
   last_updated?: string;
   timeframe?: string;
+  start_date?: string;
+  end_date?: string;
   sortBy?:
     | "created_at"
     | "resource_type"
@@ -1157,6 +1159,8 @@ export async function getAdminResources(
     is_published?: string | boolean;
     last_updated?: string;
     timeframe?: string;
+    start_date?: string;
+    end_date?: string;
     sortBy?: string;
     sortOrder?: string;
   },
@@ -1220,6 +1224,12 @@ export async function getAdminResources(
   ) {
     params.append("timeframe", paramsObj.last_updated);
   }
+  if (paramsObj.start_date) {
+    params.append("start_date", paramsObj.start_date);
+  }
+  if (paramsObj.end_date) {
+    params.append("end_date", paramsObj.end_date);
+  }
   if (paramsObj.sortBy) {
     params.append("sortBy", paramsObj.sortBy);
   }
@@ -1261,6 +1271,82 @@ export async function deleteResource(resourceId: string): Promise<any> {
 
 export async function getLicenseTypes(): Promise<any> {
   return await fetchApi("/licenses/types");
+}
+
+/* =========================================================================
+   ADMIN LICENSE TYPES & CATEGORIES CRUD
+   ========================================================================= */
+
+export interface LicenseTypeCategoryItem {
+  id: string;
+  name: string;
+  license_type_id?: string;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  [key: string]: any;
+}
+
+export interface AdminLicenseTypeItem {
+  id: string;
+  name: string;
+  created_by?: string | null;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  categories?: LicenseTypeCategoryItem[];
+  [key: string]: any;
+}
+
+export async function getAdminLicenseTypes(params?: {
+  search?: string;
+}): Promise<{
+  data: AdminLicenseTypeItem[];
+  message?: string;
+}> {
+  const query = new URLSearchParams();
+  if (params?.search && params.search.trim()) {
+    query.append("search", params.search.trim());
+  }
+  const qs = query.toString();
+  return await fetchApi(
+    qs ? `/admin/license-types?${qs}` : "/admin/license-types",
+  );
+}
+
+export interface LicenseTypeCategoryInput {
+  id?: string;
+  name: string;
+}
+
+export async function createAdminLicenseType(data: {
+  name: string;
+  categories?: Array<LicenseTypeCategoryInput | string>;
+}): Promise<any> {
+  return await fetchApi("/admin/license-types", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateAdminLicenseType(
+  id: string,
+  data: {
+    name?: string;
+    categories?: Array<LicenseTypeCategoryInput | string>;
+  },
+): Promise<any> {
+  return await fetchApi(`/admin/license-types/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteAdminLicenseType(id: string): Promise<any> {
+  return await fetchApi(`/admin/license-types/${id}`, {
+    method: "DELETE",
+  });
 }
 
 /* =========================================================================
@@ -1642,11 +1728,15 @@ export interface DashboardOverviewResponse {
 }
 
 export async function getDashboardOverview(
-  period: string = "30d",
+  period: string = "",
   stateLimit: string = "top10",
+  startDate?: string,
+  endDate?: string,
 ): Promise<DashboardOverviewResponse> {
   const params = new URLSearchParams();
-  if (period) params.append("period", period);
+  if (startDate) params.append("start_date", startDate);
+  if (endDate) params.append("end_date", endDate);
+  if (!startDate && !endDate && period) params.append("period", period);
   if (stateLimit) params.append("state_limit", stateLimit);
   return await fetchApi(`/admin/dashboard/overview?${params.toString()}`);
 }
@@ -1676,6 +1766,12 @@ export interface AdminLicenseItem {
   id: string;
   license_number: string;
   license_type: string;
+  license_type_id?: string | null;
+  license_type_name?: string | null;
+  license_category_id?: string | null;
+  license_category?: string | { id?: string; name?: string } | null;
+  license_category_name?: string | null;
+  category?: string | { id?: string; name?: string } | null;
   valid_from?: string | null;
   valid_to?: string | null;
   document_url?: string | null;
@@ -1723,7 +1819,11 @@ export interface AdminLicensesResponse {
 export interface AdminLicensesFilterParams {
   state_id?: string;
   license_type?: string;
+  license_type_id?: string;
+  license_category_id?: string;
   upload_date?: string;
+  start_date?: string;
+  end_date?: string;
   status?: string;
   search?: string;
   page?: number;
@@ -1738,10 +1838,16 @@ export async function getAdminLicenses(
   if (params.limit) query.append("limit", String(params.limit));
   if (params.state_id && params.state_id !== "all")
     query.append("state_id", params.state_id);
+  if (params.license_type_id && params.license_type_id !== "all")
+    query.append("license_type_id", params.license_type_id);
+  if (params.license_category_id && params.license_category_id !== "all")
+    query.append("license_category_id", params.license_category_id);
   if (params.license_type && params.license_type !== "all")
     query.append("license_type", params.license_type.toLowerCase());
   if (params.upload_date && params.upload_date !== "")
     query.append("upload_date", params.upload_date);
+  if (params.start_date) query.append("start_date", params.start_date);
+  if (params.end_date) query.append("end_date", params.end_date);
   if (params.status && params.status !== "all" && params.status !== "")
     query.append("status", params.status);
   if (params.search && params.search.trim())
@@ -1874,6 +1980,8 @@ export interface RevenueOverviewParams {
   page?: number;
   limit?: number;
   period?: string;
+  start_date?: string;
+  end_date?: string;
   plan?: string;
   payment_type?: string;
   search?: string;
@@ -1898,6 +2006,8 @@ export async function getRevenueOverview(
   if (params.page) query.append("page", String(params.page));
   if (params.limit) query.append("limit", String(params.limit));
   if (params.period) query.append("period", params.period);
+  if (params.start_date) query.append("start_date", params.start_date);
+  if (params.end_date) query.append("end_date", params.end_date);
   if (params.plan) query.append("plan", params.plan);
   if (params.payment_type) query.append("payment_type", params.payment_type);
   if (params.search && params.search.trim()) {
@@ -2001,6 +2111,8 @@ export interface NotificationFilters {
   send_type?: string;
   status?: string;
   date_range?: string;
+  start_date?: string;
+  end_date?: string;
   state_id?: string;
   search?: string;
   page?: number;
@@ -2047,6 +2159,12 @@ export async function getAdminNotifications(
   }
   if (filters.date_range && filters.date_range !== "all") {
     query.append("date_range", filters.date_range);
+  }
+  if (filters.start_date) {
+    query.append("start_date", filters.start_date);
+  }
+  if (filters.end_date) {
+    query.append("end_date", filters.end_date);
   }
   if (filters.state_id && filters.state_id !== "all") {
     query.append("state_id", filters.state_id);

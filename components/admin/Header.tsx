@@ -20,6 +20,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/memberships": "Membership Management",
   "/licenses": "License Wallet Management",
   "/license-issuers": "License Issuers Management",
+  "/license-types": "License Types Management",
   "/states": "States Management",
   "/gps": "GPS / Tagging Activity",
   "/ai": "AI Assistant Monitoring",

@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
 import TableActionMenu from "@/components/admin/TableActionMenu";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import ResourceFormModal from "@/components/resources/ResourceFormModal";
 import {
   getAdminResources,
@@ -54,7 +55,8 @@ export default function ResourcesPage() {
   const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedType, setSelectedType] = useState("");
   const [selectedVisibility, setSelectedVisibility] = useState("");
-  const [selectedTimeframe, setSelectedTimeframe] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [selectedActivity, setSelectedActivity] = useState("");
   const [sortBy, setSortBy] = useState<string>("");
   const [sortOrder, setSortOrder] = useState<"ASC" | "DESC">("DESC");
@@ -283,8 +285,8 @@ export default function ResourcesPage() {
         type: selectedType,
         types: selectedType,
         is_published: isPublishedParam,
-        last_updated: selectedTimeframe,
-        timeframe: selectedTimeframe,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
         activity: selectedActivity,
         sortBy: sortBy || undefined,
         sortOrder: sortBy ? sortOrder : undefined,
@@ -352,7 +354,8 @@ export default function ResourcesPage() {
     selectedCategory,
     selectedType,
     selectedVisibility,
-    selectedTimeframe,
+    startDate,
+    endDate,
     selectedActivity,
     sortBy,
     sortOrder,
@@ -813,22 +816,21 @@ export default function ResourcesPage() {
               {/* <option value="Need Updated">Need Updated</option> */}
             </select>
 
-            {/* Filter Last Updated */}
-            <select
+            {/* Filter Last Updated Date Range */}
+            <DateRangePicker
               id="filter-updated"
-              value={selectedTimeframe}
-              onChange={(e) => {
-                setSelectedTimeframe(e.target.value);
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(nextStart, nextEnd) => {
+                setStartDate(nextStart);
+                setEndDate(nextEnd);
                 setPage(1);
               }}
-              className="h-[38px] px-3.5 pr-9 border border-[#e4e4df] rounded-[6px] bg-white text-[13px] text-[#4a4a4a] cursor-pointer appearance-none outline-none focus:border-[#2d4a23] transition-colors flex-1 sm:flex-none sm:w-[175px]"
-              style={selectArrowStyle}
-            >
-              <option value="">Last Updated: All Time</option>
-              <option value="7_days">Last 7 Days</option>
-              <option value="30_days">Last 30 Days</option>
-              <option value="90_days">Last 90 Days</option>
-            </select>
+              placeholder="Last Updated: All Time"
+              title="Filter by last updated date range"
+              className="flex-1 sm:flex-none sm:w-[230px]"
+              triggerClassName="rounded-[6px] shadow-none"
+            />
 
             {/* Activity/Category indicator */}
             {selectedActivity && (

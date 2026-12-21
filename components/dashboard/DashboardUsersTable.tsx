@@ -3,13 +3,33 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Eye, AlertCircle, User as UserIcon, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import TableActionMenu from "@/components/admin/TableActionMenu";
 import { getUsers, UserItem, API_URL } from "@/lib/api";
 import ViewUserDetailsModal from "./ViewUserDetailsModal";
 
+const PRESENCE_STATUS_CONFIG = {
+  active: {
+    label: "Online",
+    text: "text-[#34A853]",
+    dot: "bg-[#2f9e44]",
+  },
+  idle: {
+    label: "Idle",
+    text: "text-[#F59E0B]",
+    dot: "bg-[#F59E0B]",
+  },
+  offline: {
+    label: "Offline",
+    text: "text-[#e03131]",
+    dot: "bg-[#e03131]",
+  },
+} as const;
+
 export default function DashboardUsersTable() {
+  const router = useRouter();
   const [users, setUsers] = useState<UserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [quickView, setQuickView] = useState("all");
@@ -37,6 +57,8 @@ export default function DashboardUsersTable() {
         limit: 6,
         status: statusParam,
         plan_level: planLevelParam,
+        sortBy: "created_at",
+        sortOrder: "DESC",
       });
 
       if (res && res.data && Array.isArray(res.data.users)) {
@@ -110,9 +132,9 @@ export default function DashboardUsersTable() {
             }}
           >
             <option value="all">View all Users</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-            <option value="premium">Premium</option>
+            <option value="active">Active only</option>
+            <option value="inactive">Inactive only</option>
+            <option value="premium">Premium only</option>
           </select>
 
           {/* Direct link to Users management */}
@@ -129,7 +151,7 @@ export default function DashboardUsersTable() {
 
       {/* Table Container */}
       <div className="overflow-x-auto w-full max-w-full">
-        <table className="w-full min-w-[640px] text-left border-collapse text-[13px]">
+        <table className="w-full min-w-[720px] text-left border-collapse text-[13px]">
           <thead>
             <tr className="border-b border-[#ececec]">
               <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
@@ -139,10 +161,16 @@ export default function DashboardUsersTable() {
                 Email
               </th>
               <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
+                Role
+              </th>
+              <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
                 Membership
               </th>
               <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
                 Joined
+              </th>
+              <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
+                Account Status
               </th>
               <th className="py-3 px-3 font-semibold text-[#111111] text-[13px]">
                 Status
@@ -166,6 +194,9 @@ export default function DashboardUsersTable() {
                     <div className="h-4 w-36 bg-gray-200 rounded" />
                   </td>
                   <td className="py-3.5 px-3">
+                    <div className="h-4 w-16 bg-gray-200 rounded" />
+                  </td>
+                  <td className="py-3.5 px-3">
                     <div className="h-5 w-16 bg-gray-200 rounded-md" />
                   </td>
                   <td className="py-3.5 px-3">
@@ -174,14 +205,17 @@ export default function DashboardUsersTable() {
                   <td className="py-3.5 px-3">
                     <div className="h-4 w-16 bg-gray-200 rounded" />
                   </td>
+                  <td className="py-3.5 px-3">
+                    <div className="h-4 w-16 bg-gray-200 rounded" />
+                  </td>
                   <td className="py-3.5 px-3 text-right sm:text-left">
-                    <div className="h-7 w-16 bg-gray-200 rounded ml-auto sm:ml-0" />
+                    <div className="h-7 w-20 bg-gray-200 rounded ml-auto sm:ml-0" />
                   </td>
                 </tr>
               ))
             ) : users.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-10 text-center text-[#7D848D]">
+                <td colSpan={8} className="py-10 text-center text-[#7D848D]">
                   <div className="flex flex-col items-center justify-center gap-1.5">
                     <AlertCircle className="w-7 h-7 text-gray-300" />
                     <p className="text-[13px] font-semibold text-gray-700">
@@ -219,6 +253,12 @@ export default function DashboardUsersTable() {
                       year: "numeric",
                     })
                   : "—";
+                const presenceKey =
+                  user.presence_status?.toLowerCase() || "n/a";
+                const presenceConfig =
+                  PRESENCE_STATUS_CONFIG[
+                    presenceKey as keyof typeof PRESENCE_STATUS_CONFIG
+                  ] || PRESENCE_STATUS_CONFIG.offline;
 
                 return (
                   <tr
@@ -227,8 +267,11 @@ export default function DashboardUsersTable() {
                   >
                     {/* Name with Avatar */}
                     <td className="py-3.5 px-3 align-middle text-[#111111] font-medium">
-                      <div className="flex items-center gap-3">
-                        <div className="w-[32px] h-[32px] rounded-full bg-[#f1f1ed] text-[#4a4a4a] font-semibold flex items-center justify-center text-xs flex-shrink-0 overflow-hidden relative">
+                      <Link
+                        href={`/user/${user.id}`}
+                        className="flex items-center gap-3 group hover:opacity-85 transition-opacity"
+                      >
+                        <div className="w-[32px] h-[32px] rounded-full bg-[#f1f1ed] text-[#4a4a4a] font-semibold flex items-center justify-center text-xs flex-shrink-0 overflow-hidden relative group-hover:ring-2 group-hover:ring-[#2d4a23]/30 transition-all">
                           {user.profile?.profile_picture ? (
                             <Image
                               src={getProfileImageUrl(
@@ -243,21 +286,26 @@ export default function DashboardUsersTable() {
                             fullName.charAt(0).toUpperCase()
                           )}
                         </div>
-                        <span className="truncate max-w-[150px] font-medium text-[#111111] text-[13px]">
+                        <span className="truncate max-w-[150px] font-medium text-[#111111] group-hover:text-[#2d4a23] text-[13px] transition-colors">
                           {fullName}
                         </span>
-                      </div>
+                      </Link>
                     </td>
 
                     {/* Email */}
-                    <td className="py-3.5 px-3 align-middle text-[#7D848D] truncate max-w-[180px]">
+                    <td className="py-3.5 px-3 align-middle text-[#7D848D] truncate max-w-[160px]">
                       {user.email}
+                    </td>
+
+                    {/* Role */}
+                    <td className="py-3.5 px-3 align-middle text-[#7D848D] truncate max-w-[160px]">
+                      {user.role || "—"}
                     </td>
 
                     {/* Membership Pill */}
                     <td className="py-3.5 px-3 align-middle">
                       <span
-                        className={`inline-block px-3 py-0.5 rounded-[6px] text-[12px] font-medium border ${
+                        className={`inline-block px-3.5 py-1 rounded-[6px] text-[12px] font-medium border ${
                           isPremium
                             ? "bg-[#eaf1fa] text-[#3b6bbf] border-[#cfdcef]"
                             : isBasic
@@ -270,14 +318,14 @@ export default function DashboardUsersTable() {
                     </td>
 
                     {/* Joined Date */}
-                    <td className="py-3.5 px-3 align-middle text-[#7D848D] whitespace-nowrap text-[12.5px]">
+                    <td className="py-3.5 px-3 align-middle text-[#7D848D] whitespace-nowrap">
                       {joinDate}
                     </td>
 
-                    {/* Status with Dot */}
+                    {/* Account Status */}
                     <td className="py-3.5 px-3 align-middle whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium ${
+                        className={`inline-flex items-center gap-1.5 text-[13px] ${
                           isActive ? "text-[#34A853]" : "text-[#e03131]"
                         }`}
                       >
@@ -293,10 +341,26 @@ export default function DashboardUsersTable() {
                       </span>
                     </td>
 
+                    {/* Presence Status */}
+                    <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                      {user.role === "admin" ? (
+                        <span className="text-[13px] text-gray-400">N/A</span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[13px] ${presenceConfig.text}`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full ${presenceConfig.dot}`}
+                          />
+                          {presenceConfig.label}
+                        </span>
+                      )}
+                    </td>
+
                     {/* Actions */}
                     <td className="py-3.5 px-3 align-middle whitespace-nowrap text-right sm:text-left">
                       <div className="flex items-center justify-end sm:justify-start gap-2 relative">
-                        {/* View Button */}
+                        {/* Quick View Details Modal Button */}
                         <button
                           type="button"
                           onClick={() => setViewModalUser(user)}
@@ -311,22 +375,28 @@ export default function DashboardUsersTable() {
                         <TableActionMenu
                           items={[
                             {
+                              label: "View Details",
+                              icon: <Eye className="w-4 h-4 text-[#7D848D]" />,
+                              onClick: () => setViewModalUser(user),
+                            },
+                            {
                               label: "View Profile",
                               icon: (
                                 <UserIcon className="w-4 h-4 text-[#7D848D]" />
                               ),
-                              onClick: () => setViewModalUser(user),
+                              onClick: () => router.push(`/user/${user.id}`),
                             },
                             {
                               label: "Manage in Users",
                               icon: (
                                 <ExternalLink className="w-4 h-4 text-[#7D848D]" />
                               ),
-                              onClick: () => {
-                                window.location.href = `/users?search=${encodeURIComponent(
-                                  user.email,
-                                )};`;
-                              },
+                              onClick: () =>
+                                router.push(
+                                  `/users?search=${encodeURIComponent(
+                                    user.email,
+                                  )}`,
+                                ),
                             },
                           ]}
                         />

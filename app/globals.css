@@ -2,6 +2,8 @@
 
 @theme {
   --font-sans: var(--font-inter), "Inter", sans-serif;
+  /* Shift lg breakpoint from 1024px (64rem) to 1200px (75rem) so stacked/drawer layouts trigger earlier on medium screens */
+  --breakpoint-lg: 75rem;
 }
 
 :root {

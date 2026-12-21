@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/components/admin/Pagination";
+import DateRangePicker from "@/components/admin/DateRangePicker";
 import {
   getRevenueOverview,
   getPaymentMethods,
@@ -39,7 +40,8 @@ export default function RevenuePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
-  const [period, setPeriod] = useState<string>("");
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
   const [plan, setPlan] = useState<string>("");
   const [paymentType, setPaymentType] = useState<string>("");
   const [paymentMethods, setPaymentMethods] = useState<string[]>([]);
@@ -83,12 +85,14 @@ export default function RevenuePage() {
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const p = params.get("period");
+      const sd = params.get("start_date");
+      const ed = params.get("end_date");
       const pl = params.get("plan");
       const pt = params.get("payment_type");
       const s = params.get("search");
       const rt = params.get("revenue_type");
-      if (p) setPeriod(p);
+      if (sd) setStartDate(sd);
+      if (ed) setEndDate(ed);
       if (pl) setPlan(pl);
       if (pt) setPaymentType(pt);
       if (s) {
@@ -104,7 +108,8 @@ export default function RevenuePage() {
     const handlePopState = () => {
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
-        setPeriod(params.get("period") || "");
+        setStartDate(params.get("start_date") || "");
+        setEndDate(params.get("end_date") || "");
         setPlan(params.get("plan") || "");
         setPaymentType(params.get("payment_type") || "");
         const s = params.get("search") || "";
@@ -118,7 +123,8 @@ export default function RevenuePage() {
   }, []);
 
   const updateUrlParams = (
-    newPeriod: string,
+    newStartDate: string,
+    newEndDate: string,
     newPlan: string,
     newPaymentType: string,
     newSearch?: string,
@@ -126,10 +132,16 @@ export default function RevenuePage() {
   ) => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      if (newPeriod) {
-        params.set("period", newPeriod);
+      params.delete("period");
+      if (newStartDate) {
+        params.set("start_date", newStartDate);
       } else {
-        params.delete("period");
+        params.delete("start_date");
+      }
+      if (newEndDate) {
+        params.set("end_date", newEndDate);
+      } else {
+        params.delete("end_date");
       }
       if (newPlan) {
         params.set("plan", newPlan);
@@ -164,14 +176,18 @@ export default function RevenuePage() {
     async (
       isManualRefresh = false,
       targetPage?: number,
-      targetPeriod?: string,
+      targetStartDate?: string,
+      targetEndDate?: string,
       targetPlan?: string,
       targetPaymentType?: string,
       targetSearch?: string,
       targetRevenueType?: string,
     ) => {
       const activePage = targetPage ?? page;
-      const activePeriod = targetPeriod !== undefined ? targetPeriod : period;
+      const activeStartDate =
+        targetStartDate !== undefined ? targetStartDate : startDate;
+      const activeEndDate =
+        targetEndDate !== undefined ? targetEndDate : endDate;
       const activePlan = targetPlan !== undefined ? targetPlan : plan;
       const activePaymentType =
         targetPaymentType !== undefined ? targetPaymentType : paymentType;
@@ -191,7 +207,8 @@ export default function RevenuePage() {
         const response = await getRevenueOverview({
           page: activePage,
           limit,
-          period: activePeriod || undefined,
+          start_date: activeStartDate || undefined,
+          end_date: activeEndDate || undefined,
           plan: activePlan || undefined,
           payment_type: activePaymentType || undefined,
           search:
@@ -220,57 +237,97 @@ export default function RevenuePage() {
         setRefreshing(false);
       }
     },
-    [page, limit, period, plan, paymentType, debouncedSearch, revenueType],
+    [
+      page,
+      limit,
+      startDate,
+      endDate,
+      plan,
+      paymentType,
+      debouncedSearch,
+      revenueType,
+    ],
   );
 
   useEffect(() => {
     loadData(
       false,
       page,
-      period,
+      startDate,
+      endDate,
       plan,
       paymentType,
       debouncedSearch,
       revenueType,
     );
-  }, [page, period, plan, paymentType, debouncedSearch, revenueType]);
+  }, [page, startDate, endDate, plan, paymentType, debouncedSearch, revenueType]);
 
-  const handlePeriodChange = (newPeriod: string) => {
-    setPeriod(newPeriod);
+  const handleDateRangeChange = (newStart: string, newEnd: string) => {
+    setStartDate(newStart);
+    setEndDate(newEnd);
     setPage(1);
-    updateUrlParams(newPeriod, plan, paymentType, debouncedSearch, revenueType);
+    updateUrlParams(
+      newStart,
+      newEnd,
+      plan,
+      paymentType,
+      debouncedSearch,
+      revenueType,
+    );
   };
 
   const handlePlanChange = (newPlan: string) => {
     setPlan(newPlan);
     setPage(1);
-    updateUrlParams(period, newPlan, paymentType, debouncedSearch, revenueType);
+    updateUrlParams(
+      startDate,
+      endDate,
+      newPlan,
+      paymentType,
+      debouncedSearch,
+      revenueType,
+    );
   };
 
   const handlePaymentTypeChange = (newPaymentType: string) => {
     setPaymentType(newPaymentType);
     setPage(1);
-    updateUrlParams(period, plan, newPaymentType, debouncedSearch, revenueType);
+    updateUrlParams(
+      startDate,
+      endDate,
+      plan,
+      newPaymentType,
+      debouncedSearch,
+      revenueType,
+    );
   };
 
   const handleResetFilters = () => {
-    setPeriod("");
+    setStartDate("");
+    setEndDate("");
     setPlan("");
     setPaymentType("");
     setPage(1);
-    updateUrlParams("", "", "", debouncedSearch, revenueType);
+    updateUrlParams("", "", "", "", debouncedSearch, revenueType);
   };
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
     setPage(1);
-    updateUrlParams(period, plan, paymentType, val, revenueType);
+    updateUrlParams(startDate, endDate, plan, paymentType, val, revenueType);
   };
 
   const handleRevenueTypeChange = (newType: string) => {
     setRevenueType(newType);
     setPage(1);
-    updateUrlParams(period, plan, paymentType, debouncedSearch, newType);
+    updateUrlParams(
+      startDate,
+      endDate,
+      plan,
+      paymentType,
+      debouncedSearch,
+      newType,
+    );
   };
 
   const handleResetTransactionFilters = () => {
@@ -278,7 +335,7 @@ export default function RevenuePage() {
     setDebouncedSearch("");
     setRevenueType("");
     setPage(1);
-    updateUrlParams(period, plan, paymentType, "", "");
+    updateUrlParams(startDate, endDate, plan, paymentType, "", "");
   };
 
   const handlePageChange = (newPage: number) => {
@@ -450,17 +507,25 @@ export default function RevenuePage() {
       const rawMonth =
         item.month || item.date || item.label || item.name || item.period || "";
       let monthDisplay = String(rawMonth || "");
+      const rangeDays =
+        startDate && endDate
+          ? Math.abs(
+              (new Date(endDate).getTime() - new Date(startDate).getTime()) /
+                86400000,
+            )
+          : null;
+      const useShortDateFormat = rangeDays !== null && rangeDays <= 35;
+
       if (monthDisplay.includes("T")) {
         try {
           const d = new Date(monthDisplay);
           if (!isNaN(d.getTime())) {
-            monthDisplay =
-              period === "7_days" || period === "30_days"
-                ? d.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  })
-                : d.toLocaleDateString("en-US", { month: "short" });
+            monthDisplay = useShortDateFormat
+              ? d.toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })
+              : d.toLocaleDateString("en-US", { month: "short" });
           }
         } catch {}
       } else if (monthDisplay.includes("-") && monthDisplay.length <= 10) {
@@ -473,13 +538,12 @@ export default function RevenuePage() {
               Number(parts[2]),
             );
             if (!isNaN(d.getTime())) {
-              monthDisplay =
-                period === "7_days" || period === "30_days"
-                  ? d.toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                    })
-                  : d.toLocaleDateString("en-US", { month: "short" });
+              monthDisplay = useShortDateFormat
+                ? d.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                  })
+                : d.toLocaleDateString("en-US", { month: "short" });
             }
           } else if (parts.length === 2) {
             const d = new Date(Number(parts[0]), Number(parts[1]) - 1, 1);
@@ -528,19 +592,18 @@ export default function RevenuePage() {
       linePath,
       areaPath,
     };
-  }, [data?.revenue_timeline, data?.revenue_by_month, period]);
+  }, [data?.revenue_timeline, data?.revenue_by_month, startDate, endDate]);
 
   const timelineTitle = useMemo(() => {
-    if (period === "7_days") {
-      return "Revenue by Day";
+    if (startDate && endDate) {
+      const days = Math.abs(
+        (new Date(endDate).getTime() - new Date(startDate).getTime()) /
+          86400000,
+      );
+      if (days <= 14) return "Revenue by Day";
+      if (days <= 45) return "Revenue by Week";
     }
-    if (period === "30_days") {
-      return "Revenue by Week";
-    }
-    if (period === "90") {
-      return "Revenue by Month";
-    }
-    // If no period is explicitly selected, check if data represents days or months
+    // Check if data represents days or months
     const list = data?.revenue_timeline || data?.revenue_by_month;
     if (list && list.length > 0) {
       const first = list[0] as any;
@@ -554,7 +617,7 @@ export default function RevenuePage() {
       }
     }
     return "Revenue by Month";
-  }, [period, data?.revenue_timeline, data?.revenue_by_month]);
+  }, [startDate, endDate, data?.revenue_timeline, data?.revenue_by_month]);
 
   const transactions = data?.transactions?.data || [];
   const pagination = data?.transactions?.pagination || {
@@ -772,26 +835,17 @@ export default function RevenuePage() {
 
       {/* ===================== FILTER ROW ===================== */}
       <section className="filter-row flex items-center flex-wrap gap-3.5">
-        {/* Period Filter */}
-        <div className="relative min-w-[170px]">
-          <select
-            id="filter-period"
-            value={period}
-            onChange={(e) => handlePeriodChange(e.target.value)}
-            disabled={loading && !refreshing}
-            className="w-full h-[38px] pl-3.5 pr-9 border border-[#e4e4df] rounded-[8px] bg-white text-[13px] text-[#4a4a4a] hover:border-[#cfcfca] focus:border-[#2D4A23] outline-none transition-colors cursor-pointer appearance-none shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
-            style={{
-              backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'><polyline points='6 9 12 15 18 9'/></svg>")`,
-              backgroundRepeat: "no-repeat",
-              backgroundPosition: "right 12px center",
-            }}
-          >
-            <option value="">All Periods</option>
-            <option value="7_days">Last 7 Days</option>
-            <option value="30_days">Last 30 Days</option>
-            <option value="90_days">Last 90 Days</option>
-          </select>
-        </div>
+        {/* Date Range Filter */}
+        <DateRangePicker
+          id="filter-period"
+          startDate={startDate}
+          endDate={endDate}
+          onChange={handleDateRangeChange}
+          disabled={loading && !refreshing}
+          placeholder="All Periods"
+          title="Filter revenue by date range"
+          className="min-w-[230px]"
+        />
 
         {/* Plan Filter */}
         <div className="relative min-w-[170px]">
@@ -842,7 +896,7 @@ export default function RevenuePage() {
         </div>
 
         {/* Reset button if filter active */}
-        {(period || plan || paymentType) && (
+        {(startDate || endDate || plan || paymentType) && (
           <button
             onClick={handleResetFilters}
             className="h-[38px] px-3.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#7D848D] hover:text-[#1f1f1f] bg-white border border-[#e4e4df] hover:border-[#cfcfca] rounded-[8px] transition-colors cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
@@ -940,15 +994,13 @@ export default function RevenuePage() {
                 <h3 className="text-[15px] font-semibold text-[#1f1f1f]">
                   {timelineTitle}
                 </h3>
-                {period && (
+                {(startDate || endDate) && (
                   <span className="text-[11.5px] font-medium text-[#7D848D] bg-[#F7F8F9] border border-[#ececec] px-2 py-0.5 rounded-[6px]">
-                    {period === "7_days"
-                      ? "Last 7 Days"
-                      : period === "30_days"
-                        ? "Last 30 Days"
-                        : period === "90"
-                          ? "Last 90 Days"
-                          : period}
+                    {startDate && endDate
+                      ? `${startDate} to ${endDate}`
+                      : startDate
+                        ? `From ${startDate}`
+                        : `Until ${endDate}`}
                   </span>
                 )}
               </div>
